@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,15 +30,11 @@ type OpenAIASR struct {
 
 // NewOpenAIASR creates an OpenAI-compatible ASR instance.
 func NewOpenAIASR(config *Config) (*OpenAIASR, error) {
-	if err := validateASRBaseURL(config.BaseURL); err != nil {
-		return nil, err
-	}
-
 	apiCfg := openai.DefaultConfig(config.APIKey)
 	if config.BaseURL != "" {
 		apiCfg.BaseURL = config.BaseURL
 	}
-	httpClient := newASRHTTPClient(asrDefaultTimeout)
+	httpClient := &http.Client{Timeout: asrDefaultTimeout}
 
 	// 注入用户自定义 HTTP header（类似 OpenAI Python SDK 的 extra_headers）
 	if len(config.CustomHeaders) > 0 {

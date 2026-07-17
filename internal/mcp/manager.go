@@ -40,11 +40,11 @@ func NewMCPManager(oauthRepo interfaces.MCPOAuthRepository) *MCPManager {
 }
 
 // cacheKey computes the connection-cache key for a service. OAuth services are
-// keyed per principal (each identity connects with its own token); all other
-// services share a single connection per service ID.
-func cacheKey(service *types.MCPService, principal types.Principal) string {
+// keyed per user (each user connects with their own token); all other services
+// share a single connection per service ID.
+func cacheKey(service *types.MCPService, userID string) string {
 	if service.AuthConfig.IsOAuth() {
-		return service.ID + "\x00" + principal.Normalize().StorageID()
+		return service.ID + "\x00" + userID
 	}
 	return service.ID
 }
@@ -53,8 +53,8 @@ func cacheKey(service *types.MCPService, principal types.Principal) string {
 // Caches and reuses existing connections for SSE/HTTP Streamable
 // Note: Stdio transport is disabled for security reasons
 //
-// For OAuth-enabled services the connection is keyed per principal (derived from
-// ctx) so each identity connects with its own token.
+// For OAuth-enabled services the connection is keyed per user (derived from
+// ctx) so each user connects with their own token.
 func (m *MCPManager) GetOrCreateClient(ctx context.Context, service *types.MCPService) (MCPClient, error) {
 	// Check if service is enabled
 	if !service.Enabled {
@@ -67,16 +67,15 @@ func (m *MCPManager) GetOrCreateClient(ctx context.Context, service *types.MCPSe
 	}
 
 	var tenantID uint64
-	var principal types.Principal
+	var userID string
 	if service.AuthConfig.IsOAuth() {
 		tenantID, _ = types.TenantIDFromContext(ctx)
-		principal, _ = types.PrincipalFromContext(ctx)
-		principal = types.MCPOAuthPrincipalFromContext(ctx)
-		if !principal.Valid() {
-			return nil, fmt.Errorf("principal context is required to connect to OAuth MCP service %s", service.Name)
+		userID, _ = types.UserIDFromContext(ctx)
+		if userID == "" {
+			return nil, fmt.Errorf("user context is required to connect to OAuth MCP service %s", service.Name)
 		}
 	}
-	key := cacheKey(service, principal)
+	key := cacheKey(service, userID)
 
 	// For SSE/HTTP Streamable, check if client already exists and reuse
 	m.clientsMu.RLock()
@@ -101,7 +100,7 @@ func (m *MCPManager) GetOrCreateClient(ctx context.Context, service *types.MCPSe
 	config := &ClientConfig{
 		Service:   service,
 		TenantID:  tenantID,
-		Principal: principal,
+		UserID:    userID,
 		OAuthRepo: m.oauthRepo,
 	}
 
@@ -162,15 +161,15 @@ func (m *MCPManager) GetClient(serviceID string) (MCPClient, bool) {
 }
 
 // CloseClient closes and removes all cached connections for a service. For
-// OAuth services this spans every per-principal connection (keys are prefixed with
+// OAuth services this spans every per-user connection (keys are prefixed with
 // the service ID).
 func (m *MCPManager) CloseClient(serviceID string) error {
 	m.clientsMu.Lock()
 	defer m.clientsMu.Unlock()
 
 	for key, client := range m.clients {
-		// Match the plain service-ID key as well as per-principal OAuth keys
-		// ("<serviceID>\x00<principal>").
+		// Match the plain service-ID key as well as per-user OAuth keys
+		// ("<serviceID>\x00<userID>").
 		if key != serviceID && !strings.HasPrefix(key, serviceID+"\x00") {
 			continue
 		}

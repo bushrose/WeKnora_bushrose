@@ -156,6 +156,7 @@ function removeRssAuthHeader(idx: number) {
 }
 
 function needsConnectionTest(): boolean {
+  if (!hasCredentialFields.value) return true
   return !(isEdit.value && credentialsConfigured.value && !replaceCredentialsMode.value)
 }
 
@@ -164,6 +165,20 @@ function enterReplaceCredentials() {
   replaceCredentialsMode.value = true
   testResult.value = ''
   testErrorMsg.value = ''
+}
+
+function getFieldValue(field: ConnectorDef['fields'][number]) {
+  return (field.storage || 'credentials') === 'settings'
+    ? form.value.config.settings[field.key]
+    : form.value.config.credentials[field.key]
+}
+
+function setFieldValue(field: ConnectorDef['fields'][number], value: string) {
+  if ((field.storage || 'credentials') === 'settings') {
+    form.value.config.settings[field.key] = value
+  } else {
+    form.value.config.credentials[field.key] = value
+  }
 }
 
 // Form data
@@ -347,6 +362,7 @@ interface ConnectorDef {
     hintKey?: string
     multiline?: boolean
     fieldType?: 'custom_headers'
+    storage?: 'credentials' | 'settings'
   }[]
 }
 
@@ -357,26 +373,6 @@ const connectorDefs = computed<ConnectorDef[]>(() => [
     docUrl: 'https://open.feishu.cn/app',
     permissionDocUrl: 'https://open.feishu.cn/document/server-docs/docs/wiki-v2/wiki-overview',
     permissionPageUrl: 'https://open.feishu.cn/app',
-    requiredPermissions: [
-      'wiki:wiki:readonly',
-      'drive:drive:readonly',
-      'drive:export:readonly',
-      'docx:document:readonly',
-    ],
-    fields: [
-      { key: 'app_id', labelKey: 'datasource.field.appId', placeholder: 'cli_xxxx' },
-      { key: 'app_secret', labelKey: 'datasource.field.appSecret', placeholder: '', secret: true },
-    ],
-  },
-  {
-    // Lark is Feishu's international cloud. Same wiki/docx/drive APIs and the
-    // same scope identifiers, but a separate console, tenant and app — an app
-    // created on open.feishu.cn cannot read a Lark wiki.
-    type: 'lark',
-    available: true,
-    docUrl: 'https://open.larksuite.com/app',
-    permissionDocUrl: 'https://open.larksuite.com/document/server-docs/docs/wiki-v2/wiki-overview',
-    permissionPageUrl: 'https://open.larksuite.com/app',
     requiredPermissions: [
       'wiki:wiki:readonly',
       'drive:drive:readonly',
@@ -425,10 +421,38 @@ const connectorDefs = computed<ConnectorDef[]>(() => [
       { key: 'auth_headers', labelKey: 'datasource.field.authHeaders', placeholder: '', optional: true, hintKey: 'datasource.field.authHeadersHint', fieldType: 'custom_headers' },
     ],
   },
+  {
+    type: 'webdav',
+    available: true,
+    docUrl: '',
+    permissionDocUrl: '',
+    permissionPageUrl: '',
+    requiredPermissions: [],
+    fields: [
+      { key: 'base_url', labelKey: 'datasource.field.webdavBaseUrl', placeholder: 'https://dav.example.com/remote.php/dav/files/user' },
+      { key: 'root_path', labelKey: 'datasource.field.webdavRootPath', placeholder: '/Vault', optional: true, storage: 'settings' },
+      { key: 'username', labelKey: 'datasource.field.username', placeholder: 'user@example.com' },
+      { key: 'password', labelKey: 'datasource.field.password', placeholder: '', secret: true },
+    ],
+  },
+  {
+    type: 'local-folder',
+    available: true,
+    docUrl: '',
+    permissionDocUrl: '',
+    permissionPageUrl: '',
+    requiredPermissions: [],
+    fields: [
+      { key: 'local_path', labelKey: 'datasource.field.localPath', placeholder: 'D:\\ObsidianVault', storage: 'settings' },
+    ],
+  },
 ])
 
 
 const currentDef = computed(() => connectorDefs.value.find(d => d.type === form.value.type))
+const credentialFields = computed(() => (currentDef.value?.fields || []).filter(f => (f.storage || 'credentials') === 'credentials'))
+const settingsFields = computed(() => (currentDef.value?.fields || []).filter(f => f.storage === 'settings'))
+const hasCredentialFields = computed(() => credentialFields.value.length > 0)
 
 // --- Drawer lifecycle ---
 watch(visible, async (v) => {
@@ -522,13 +546,14 @@ watch(
 )
 
 watch(
-  () => form.value.config.settings.feed_urls,
+  () => form.value.config.settings,
   () => {
     if (needsConnectionTest()) {
       testResult.value = ''
       testErrorMsg.value = ''
     }
   },
+  { deep: true },
 )
 
 function selectType(def: ConnectorDef) {
@@ -536,6 +561,7 @@ function selectType(def: ConnectorDef) {
   form.value.type = def.type
   form.value.name = t(`datasource.connector.${def.type}`)
   form.value.config.credentials = {}
+  form.value.config.settings = {}
   rssAuthHeaders.value = []
   step.value = 1
 }
@@ -548,7 +574,7 @@ async function testConnection() {
     const fields = currentDef.value?.fields || []
     for (const f of fields) {
       if (f.optional || f.fieldType === 'custom_headers') continue
-      if (!form.value.config.credentials[f.key]) {
+      if (!String(getFieldValue(f) || '').trim()) {
         MessagePlugin.warning(`${t(f.labelKey)} ${t('datasource.isRequired')}`)
         return
       }
@@ -571,7 +597,7 @@ async function testConnection() {
         // validate-credentials is credentials-only; feed URLs live in settings.
         creds.feed_urls = form.value.config.settings.feed_urls
       }
-      await validateCredentials(form.value.type, creds)
+      await validateCredentials(form.value.type, creds, { ...form.value.config.settings })
     }
     testResult.value = 'success'
     MessagePlugin.success(t('datasource.testSuccess'))
@@ -744,7 +770,7 @@ function validateStep1Fields(): boolean {
   const fields = currentDef.value?.fields || []
   for (const f of fields) {
     if (f.optional || f.fieldType === 'custom_headers') continue
-    if (!form.value.config.credentials[f.key]) {
+    if (!String(getFieldValue(f) || '').trim()) {
       MessagePlugin.warning(`${t(f.labelKey)} ${t('datasource.isRequired')}`)
       return false
     }
@@ -757,7 +783,7 @@ async function nextStep() {
     if (!validateStep1Fields()) return
     if (needsConnectionTest() && testResult.value !== 'success') {
       await testConnection()
-      if ((testResult.value as string) !== 'success') return
+      if (testResult.value !== 'success') return
     }
   }
   step.value++
@@ -1157,7 +1183,41 @@ const drawerConfirmText = computed(() => {
         </div>
       </section>
 
-      <section class="setting-drawer__section">
+      <section v-if="settingsFields.length > 0" class="setting-drawer__section">
+        <h4 class="setting-drawer__section-title">{{ t('datasource.sectionBasic') }}</h4>
+        <div
+          v-for="field in settingsFields"
+          :key="field.key"
+          class="form-item"
+        >
+          <label class="form-label" :class="{ required: !field.optional }">
+            {{ t(field.labelKey) }}
+          </label>
+          <t-textarea
+            v-if="field.multiline"
+            :model-value="getFieldValue(field)"
+            :placeholder="field.placeholder || t('credential.inputPlaceholder')"
+            :autosize="{ minRows: 2, maxRows: 6 }"
+            autocomplete="off"
+            spellcheck="false"
+            @update:model-value="setFieldValue(field, $event)"
+          />
+          <t-input
+            v-else
+            :model-value="getFieldValue(field)"
+            :placeholder="field.placeholder || t('credential.inputPlaceholder')"
+            :type="field.secret ? 'password' : 'text'"
+            autocomplete="off"
+            spellcheck="false"
+            @update:model-value="setFieldValue(field, $event)"
+          >
+            <template v-if="field.secret" #prefix-icon><t-icon name="lock-on" /></template>
+          </t-input>
+          <p v-if="field.hintKey" class="form-desc">{{ t(field.hintKey) }}</p>
+        </div>
+      </section>
+
+      <section v-if="hasCredentialFields" class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ t('datasource.credentialsLabel') }}</h4>
 
         <div v-if="isEdit && credentialsConfigured && !replaceCredentialsMode" class="form-item">
@@ -1221,7 +1281,7 @@ const drawerConfirmText = computed(() => {
 
         <template v-else-if="credentialsInputVisible">
           <div
-            v-for="field in currentDef?.fields || []"
+            v-for="field in credentialFields"
             :key="field.key"
             class="form-item"
           >
@@ -1269,19 +1329,21 @@ const drawerConfirmText = computed(() => {
               </label>
               <t-textarea
                 v-if="field.multiline"
-                v-model="form.config.credentials[field.key]"
+                :model-value="getFieldValue(field)"
                 :placeholder="field.placeholder || t('credential.inputPlaceholder')"
                 :autosize="{ minRows: 2, maxRows: 6 }"
                 autocomplete="off"
                 spellcheck="false"
+                @update:model-value="setFieldValue(field, $event)"
               />
               <t-input
                 v-else
-                v-model="form.config.credentials[field.key]"
+                :model-value="getFieldValue(field)"
                 :placeholder="field.placeholder || t('credential.inputPlaceholder')"
                 :type="field.secret ? 'password' : 'text'"
                 autocomplete="off"
                 spellcheck="false"
+                @update:model-value="setFieldValue(field, $event)"
               >
                 <template v-if="field.secret" #prefix-icon><t-icon name="lock-on" /></template>
               </t-input>

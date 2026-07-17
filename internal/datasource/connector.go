@@ -115,14 +115,6 @@ var ConnectorMetadataRegistry = map[string]ConnectorMetadata{
 		AuthType:     "oauth2",
 		Capabilities: []string{"incremental", "deletion_sync"},
 	},
-	types.ConnectorTypeLark: {
-		Type:         types.ConnectorTypeLark,
-		Name:         "Lark",
-		Description:  "Sync documents, wikis, and content from Lark (Feishu international)",
-		Priority:     0,
-		AuthType:     "oauth2",
-		Capabilities: []string{"incremental", "deletion_sync"},
-	},
 	types.ConnectorTypeNotion: {
 		Type:         types.ConnectorTypeNotion,
 		Name:         "Notion",
@@ -209,6 +201,22 @@ var ConnectorMetadataRegistry = map[string]ConnectorMetadata{
 		Description:  "Sync articles from RSS/Atom feeds",
 		Priority:     12,
 		AuthType:     "custom",
+		Capabilities: []string{"incremental"},
+	},
+	types.ConnectorTypeWebDAV: {
+		Type:         types.ConnectorTypeWebDAV,
+		Name:         "Obsidian via WebDAV",
+		Description:  "Sync Markdown files and attachments from a WebDAV folder",
+		Priority:     13,
+		AuthType:     "password",
+		Capabilities: []string{"incremental"},
+	},
+	types.ConnectorTypeLocalFolder: {
+		Type:         types.ConnectorTypeLocalFolder,
+		Name:         "Obsidian via Local Folder",
+		Description:  "Sync Markdown files and attachments from a local folder",
+		Priority:     14,
+		AuthType:     "none",
 		Capabilities: []string{"incremental"},
 	},
 }

@@ -1,0 +1,66 @@
+{
+  "pages": [
+    {
+      "path": "src/pages/connect/index",
+      "style": {
+        "navigationBarTitleText": "连接配置"
+      }
+    },
+    {
+      "path": "src/pages/knowledge/index",
+      "style": {
+        "navigationBarTitleText": "知识库"
+      }
+    },
+    {
+      "path": "src/pages/sessions/index",
+      "style": {
+        "navigationBarTitleText": "会话"
+      }
+    },
+    {
+      "path": "src/pages/chat/index",
+      "style": {
+        "navigationBarTitleText": "对话"
+      }
+    },
+    {
+      "path": "src/pages/settings/index",
+      "style": {
+        "navigationBarTitleText": "设置"
+      }
+    },
+    {
+      "path": "src/pages/legal/index",
+      "style": {
+        "navigationBarTitleText": "协议"
+      }
+    }
+  ],
+  "tabBar": {
+    "color": "#6b7280",
+    "selectedColor": "#0f766e",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "src/pages/knowledge/index",
+        "text": "知识库"
+      },
+      {
+        "pagePath": "src/pages/sessions/index",
+        "text": "会话"
+      },
+      {
+        "pagePath": "src/pages/settings/index",
+        "text": "设置"
+      }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "WeKnora",
+    "navigationBarBackgroundColor": "#ffffff",
+    "backgroundColor": "#f5f7fb"
+  }
+}

@@ -15,9 +15,7 @@ import (
 	sdk "github.com/Tencent/WeKnora/client"
 )
 
-// fakePinSvc satisfies PinService: ListKnowledgeBases + TogglePinKnowledgeBase.
-// The fake's `current` is returned as the single KB in the list (the list is
-// the canonical pin-state source).
+// fakePinSvc satisfies PinService: GetKnowledgeBase + TogglePinKnowledgeBase.
 type fakePinSvc struct {
 	current      sdk.KnowledgeBase
 	getErr       error
@@ -25,15 +23,13 @@ type fakePinSvc struct {
 	toggleCalled bool
 }
 
-func (f *fakePinSvc) ListKnowledgeBases(_ context.Context) ([]sdk.KnowledgeBase, error) {
+func (f *fakePinSvc) GetKnowledgeBase(_ context.Context, id string) (*sdk.KnowledgeBase, error) {
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
 	c := f.current
-	if c.ID == "" {
-		c.ID = "kb_abc" // tests address this id
-	}
-	return []sdk.KnowledgeBase{c}, nil
+	c.ID = id
+	return &c, nil
 }
 
 func (f *fakePinSvc) TogglePinKnowledgeBase(_ context.Context, id string) (*sdk.KnowledgeBase, error) {

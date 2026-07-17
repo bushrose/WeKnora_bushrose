@@ -13,15 +13,11 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
-	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
-
-const oidcNonceCookieName = "weknora_oidc_nonce"
-const oidcNonceCookieMaxAge = 600
 
 // AuthHandler implements HTTP request handlers for user authentication
 // Provides functionality for user registration, login, logout, and token management
@@ -101,31 +97,6 @@ func (h *AuthHandler) resolveRegistrationMode(ctx context.Context) string {
 	return h.systemSettingSvc.GetString(ctx, "auth.registration_mode", "", def)
 }
 
-// resolveDefaultTenantMode returns the provisioning policy for ordinary
-// public password registrations. Invitation registration never uses this
-// value: the invitation itself supplies the target tenant.
-func (h *AuthHandler) resolveDefaultTenantMode(ctx context.Context) types.TenantProvisioningMode {
-	def := config.AuthDefaultTenantModeCreatePersonal
-	if h.configInfo != nil && h.configInfo.Auth != nil {
-		if mode := strings.TrimSpace(h.configInfo.Auth.DefaultTenantMode); mode != "" {
-			def = mode
-		}
-	}
-	mode := def
-	if h.systemSettingSvc != nil {
-		mode = h.systemSettingSvc.GetString(
-			ctx,
-			"auth.default_tenant_mode",
-			"WEKNORA_AUTH_DEFAULT_TENANT_MODE",
-			def,
-		)
-	}
-	if mode == config.AuthDefaultTenantModeTenantless {
-		return types.TenantProvisioningTenantless
-	}
-	return types.TenantProvisioningCreatePersonal
-}
-
 // Register godoc
 // @Summary      用户注册
 // @Description  注册新用户账号
@@ -175,7 +146,6 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 	req.Username = secutils.SanitizeForLog(req.Username)
 	req.Email = secutils.SanitizeForLog(req.Email)
-	req.TenantProvisioning = h.resolveDefaultTenantMode(ctx)
 	// Call service to register user
 	user, err := h.userService.Register(ctx, &req)
 	if err != nil {
@@ -240,14 +210,14 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	// Check if login was successful
 	if !response.Success {
 		logger.Warnf(ctx, "Login failed: %s", response.Message)
-		c.JSON(http.StatusUnauthorized, dto.NewAuthLoginResponse(response))
+		c.JSON(http.StatusUnauthorized, response)
 		return
 	}
 
 	// User is already in the correct format from service
 
 	logger.Infof(ctx, "User logged in successfully, email: %s", email)
-	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(response))
+	c.JSON(http.StatusOK, response)
 }
 
 // GetOIDCAuthorizationURL godoc
@@ -276,14 +246,6 @@ func (h *AuthHandler) GetOIDCAuthorizationURL(c *gin.Context) {
 		appErr := errors.NewForbiddenError("OIDC authorization unavailable").WithDetails(err.Error())
 		c.Error(appErr)
 		return
-	}
-
-	// Bind the state nonce to this browser so an attacker cannot replay
-	// their own authorization code into a victim's callback.
-	if resp.Nonce != "" {
-		secure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
-		c.SetSameSite(http.SameSiteLaxMode)
-		c.SetCookie(oidcNonceCookieName, resp.Nonce, oidcNonceCookieMaxAge, "/", "", secure, true)
 	}
 
 	c.JSON(http.StatusOK, resp)
@@ -338,14 +300,12 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 	}
 
 	state := strings.TrimSpace(c.Query("state"))
-	decodedState, err := decodeOIDCState(state, c.Request)
+	decodedState, err := decodeOIDCState(state)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to decode OIDC state: %v", err)
 		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("invalid_state"))
 		return
 	}
-	// One-time use: clear the binding cookie as soon as it is checked.
-	c.SetCookie(oidcNonceCookieName, "", -1, "/", "", false, true)
 
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
@@ -353,7 +313,7 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.userService.LoginWithOIDC(ctx, code, strings.TrimSpace(decodedState.RedirectURI), h.resolveDefaultTenantMode(ctx))
+	resp, err := h.userService.LoginWithOIDC(ctx, code, strings.TrimSpace(decodedState.RedirectURI))
 	if err != nil {
 		logger.Errorf(ctx, "Failed to complete OIDC login via redirect callback: %v", err)
 		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("login_failed")+"&oidc_error_description="+urlQueryEscape(err.Error()))
@@ -375,7 +335,7 @@ func (h *AuthHandler) OIDCRedirectCallback(c *gin.Context) {
 }
 
 func encodeOIDCCallbackPayload(resp *types.OIDCCallbackResponse) (string, error) {
-	payload, err := json.Marshal(dto.NewAuthOIDCCallbackResponse(resp))
+	payload, err := json.Marshal(resp)
 	if err != nil {
 		return "", err
 	}
@@ -383,26 +343,23 @@ func encodeOIDCCallbackPayload(resp *types.OIDCCallbackResponse) (string, error)
 }
 
 type oidcStatePayload struct {
-	Nonce       string
-	RedirectURI string
+	Nonce       string `json:"nonce"`
+	RedirectURI string `json:"redirect_uri,omitempty"`
 }
 
-func decodeOIDCState(raw string, req *http.Request) (*oidcStatePayload, error) {
-	payload, err := secutils.VerifyOIDCState(raw)
+func decodeOIDCState(raw string) (*oidcStatePayload, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, err
 	}
-	cookieNonce, err := req.Cookie(oidcNonceCookieName)
-	if err != nil || cookieNonce == nil || strings.TrimSpace(cookieNonce.Value) == "" {
-		return nil, errors.NewValidationError("oidc nonce cookie missing")
+	var payload oidcStatePayload
+	if err := json.Unmarshal(decoded, &payload); err != nil {
+		return nil, err
 	}
-	if cookieNonce.Value != payload.Nonce {
-		return nil, errors.NewValidationError("oidc nonce mismatch")
+	if strings.TrimSpace(payload.RedirectURI) == "" {
+		return nil, errors.NewValidationError("state.redirect_uri is required")
 	}
-	return &oidcStatePayload{
-		Nonce:       payload.Nonce,
-		RedirectURI: strings.TrimSpace(payload.RedirectURI),
-	}, nil
+	return &payload, nil
 }
 
 func urlQueryEscape(value string) string {
@@ -453,9 +410,8 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 
 	token := tokenParts[1]
 
-	// Revoke every outstanding session for this user so refresh tokens
-	// cannot keep working after logout.
-	err := h.userService.Logout(ctx, token)
+	// Revoke token
+	err := h.userService.RevokeToken(ctx, token)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to revoke token: %v", err)
 		appErr := errors.NewInternalServerError("Logout failed").WithDetails(err.Error())
@@ -562,18 +518,12 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	// 同步返回当前用户的 memberships，让前端在页面刷新（仅命中 /auth/me）
 	// 后也能恢复 currentTenantRole，避免角色信息只在 login 那一刻可用。
 	memberships := h.userService.BuildLoginMemberships(ctx, user, tenant)
-	canCreateTenant := user.CanAccessAllTenants ||
-		resolveTenantSelfServiceCreationEnabled(ctx, h.configInfo, h.systemSettingSvc)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"user":            userInfo,
-			"tenant":          dto.NewTenantResponse(ctx, tenant),
-			"memberships":     memberships,
-			"tenant_required": tenant == nil,
-			"capabilities": gin.H{
-				"can_create_tenant": canCreateTenant,
-			},
+			"user":        userInfo,
+			"tenant":      tenant,
+			"memberships": memberships,
 		},
 	})
 }
@@ -586,7 +536,7 @@ type updateMyPreferencesRequest struct {
 	EnableMemory *bool `json:"enable_memory"`
 	// LastActiveTenantID lets the SPA persist "after a fresh login,
 	// drop me back into this workspace" across devices. Send a positive
-	// workspace id to set / replace, or 0 to clear. Membership is validated
+	// tenant id to set / replace, or 0 to clear. Membership is validated
 	// at next login, not here. Nil = field omitted from the PATCH and
 	// stays untouched.
 	LastActiveTenantID *uint64 `json:"last_active_tenant_id"`
@@ -717,15 +667,15 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 }
 
 // SwitchTenant godoc
-// @Summary      切换激活空间
-// @Description  为当前用户在目标空间重新签发访问令牌；要求该用户在目标空间存在 active 成员关系
+// @Summary      切换激活租户
+// @Description  为当前用户在目标租户重新签发访问令牌；要求该用户在目标租户存在 active 成员关系
 // @Tags         认证
 // @Accept       json
 // @Produce      json
 // @Param        request  body      object{tenant_id=integer,refresh_token=string}  true  "切换请求"
 // @Success      200      {object}  types.LoginResponse
 // @Failure      400      {object}  errors.AppError  "参数错误"
-// @Failure      403      {object}  errors.AppError  "无该空间成员关系"
+// @Failure      403      {object}  errors.AppError  "无该租户成员关系"
 // @Security     Bearer
 // @Router       /auth/switch-tenant [post]
 //
@@ -740,7 +690,7 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		RefreshToken string `json:"refresh_token"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		appErr := errors.NewValidationError("Invalid workspace switch request").WithDetails(err.Error())
+		appErr := errors.NewValidationError("Invalid switch-tenant request").WithDetails(err.Error())
 		c.Error(appErr)
 		return
 	}
@@ -755,16 +705,17 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, req.RefreshToken)
 	if err != nil {
 		logger.Errorf(ctx, "SwitchTenant failed user=%s target=%d: %v", user.ID, req.TenantID, err)
-		appErr := errors.NewForbiddenError("workspace switch failed").WithDetails(err.Error())
+		appErr := errors.NewForbiddenError("switch tenant failed").WithDetails(err.Error())
 		c.Error(appErr)
 		return
 	}
 
-	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(resp))
+	c.JSON(http.StatusOK, resp)
 }
 
+// AutoSetup godoc
 // @Summary      自动初始化（Lite 桌面版）
-// @Description  Lite 版专用：首次启动时自动创建默认用户和空间并返回令牌，后续启动直接签发令牌，免除手动注册/登录流程
+// @Description  Lite 版专用：首次启动时自动创建默认用户和租户并返回令牌，后续启动直接签发令牌，免除手动注册/登录流程
 // @Tags         认证
 // @Accept       json
 // @Produce      json
@@ -825,7 +776,7 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 	tenant, _ := h.tenantService.GetTenantByID(ctx, user.TenantID)
 
 	logger.Info(ctx, "Auto-setup: completed successfully")
-	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(&types.LoginResponse{
+	c.JSON(http.StatusOK, &types.LoginResponse{
 		Success:      true,
 		Message:      "Auto-setup successful",
 		User:         user,
@@ -837,7 +788,7 @@ func (h *AuthHandler) AutoSetup(c *gin.Context) {
 		}},
 		Token:        accessToken,
 		RefreshToken: refreshToken,
-	}))
+	})
 }
 
 // tenantNameOrEmpty returns t.Name when t is non-nil, "" otherwise.

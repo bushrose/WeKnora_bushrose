@@ -23,8 +23,9 @@ type Config struct {
 
 	// Defaults holds CLI-wide defaults; fields opt-in.
 	Defaults struct {
-		Format         string `yaml:"format,omitempty"`
-		NoVersionCheck bool   `yaml:"no_version_check,omitempty"`
+		Format          string `yaml:"format,omitempty"`
+		NoVersionCheck  bool   `yaml:"no_version_check,omitempty"`
+		RequestIDPrefix string `yaml:"request_id_prefix,omitempty"`
 	} `yaml:"defaults,omitempty"`
 }
 

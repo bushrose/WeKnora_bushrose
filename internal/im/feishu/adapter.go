@@ -1,12 +1,9 @@
-// Package feishu implements the Feishu (飞书) IM adapter for WeKnora, and with
-// it the Lark adapter: Feishu and Lark are the same product on two isolated
-// clouds (open.feishu.cn and open.larksuite.com) sharing one API surface, so a
-// single implementation serves both. A Region picks the cloud — see region.go.
+// Package feishu implements the Feishu (飞书/Lark) IM adapter for WeKnora.
 //
-// Bot flow:
+// Feishu bot flow:
 // 1. User sends a message to the bot (direct or @mention in group)
-// 2. Feishu/Lark calls our event subscription URL with the message event
-// 3. We parse the event, run QA, then call the Open Platform API to send a reply
+// 2. Feishu calls our event subscription URL with the message event
+// 3. We parse the event, run QA, then call Feishu API to send reply
 // 4. For streaming: create a card, then use CardKit streaming update API
 //
 // Reference: https://open.feishu.cn/document/server-docs/im-v1/message/create
@@ -22,16 +19,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/logger"
-	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -43,7 +37,6 @@ var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 // Adapter implements im.Adapter for Feishu/Lark.
 type Adapter struct {
-	region            Region
 	appID             string
 	appSecret         string
 	verificationToken string
@@ -55,22 +48,15 @@ type Adapter struct {
 	tokenExpAt time.Time
 }
 
-// NewAdapter creates a new adapter for the given region (RegionFeishu or RegionLark).
-func NewAdapter(region Region, appID, appSecret, verificationToken, encryptKey string) *Adapter {
+// NewAdapter creates a new Feishu adapter.
+func NewAdapter(appID, appSecret, verificationToken, encryptKey string) *Adapter {
 	startStreamReaper()
 	return &Adapter{
-		region:            region,
 		appID:             appID,
 		appSecret:         appSecret,
 		verificationToken: verificationToken,
 		encryptKey:        encryptKey,
 	}
-}
-
-// api builds an Open Platform API URL on this adapter's cloud. path is a format
-// string beginning with "/open-apis/"; args fill its verbs.
-func (a *Adapter) api(path string, args ...any) string {
-	return a.region.OpenBaseURL + fmt.Sprintf(path, args...)
 }
 
 // startStreamReaper starts a background goroutine (once) that periodically
@@ -113,7 +99,7 @@ func StopStreamReaper() {
 
 // Platform returns the platform identifier.
 func (a *Adapter) Platform() im.Platform {
-	return a.region.Platform
+	return im.PlatformFeishu
 }
 
 // VerifyCallback verifies the Feishu event callback by checking the verification token.
@@ -178,7 +164,7 @@ func (a *Adapter) HandleURLVerification(c *gin.Context) bool {
 	if err := json.Unmarshal(bodyBytes, &encryptedBody); err == nil && encryptedBody.Encrypt != "" {
 		decrypted, err := a.decrypt(encryptedBody.Encrypt)
 		if err != nil {
-			logger.Errorf(c.Request.Context(), "[%s] Failed to decrypt: %v", a.region.Label, err)
+			logger.Errorf(c.Request.Context(), "[Feishu] Failed to decrypt: %v", err)
 			return false
 		}
 		if err := json.Unmarshal(decrypted, &body); err != nil {
@@ -268,7 +254,7 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 	// Check event type
 	if eventBody.Header == nil || eventBody.Header.EventType != "im.message.receive_v1" {
 		if eventBody.Header != nil {
-			logger.Infof(c.Request.Context(), "[%s] Ignoring event type: %s", a.region.Label, eventBody.Header.EventType)
+			logger.Infof(c.Request.Context(), "[Feishu] Ignoring event type: %s", eventBody.Header.EventType)
 		}
 		return nil, nil
 	}
@@ -323,7 +309,7 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 		}
 
 		return &im.IncomingMessage{
-			Platform:    a.region.Platform,
+			Platform:    im.PlatformFeishu,
 			MessageType: im.MessageTypeText,
 			UserID:      openID,
 			ChatID:      chatID,
@@ -345,7 +331,7 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 			return nil, nil
 		}
 		return &im.IncomingMessage{
-			Platform:    a.region.Platform,
+			Platform:    im.PlatformFeishu,
 			MessageType: im.MessageTypeFile,
 			UserID:      openID,
 			ChatID:      chatID,
@@ -367,7 +353,7 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 			return nil, nil
 		}
 		return &im.IncomingMessage{
-			Platform:    a.region.Platform,
+			Platform:    im.PlatformFeishu,
 			MessageType: im.MessageTypeImage,
 			UserID:      openID,
 			ChatID:      chatID,
@@ -429,7 +415,7 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 		}
 
 		return &im.IncomingMessage{
-			Platform:    a.region.Platform,
+			Platform:    im.PlatformFeishu,
 			MessageType: im.MessageTypeText,
 			UserID:      openID,
 			ChatID:      chatID,
@@ -440,144 +426,47 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 		}, nil
 
 	default:
-		logger.Infof(c.Request.Context(), "[%s] Ignoring unsupported message type: %s", a.region.Label, msg.MessageType)
+		logger.Infof(c.Request.Context(), "[Feishu] Ignoring unsupported message type: %s", msg.MessageType)
 		return nil, nil
 	}
 }
 
 // SendReply sends a reply message via Feishu API.
-//
-// It uses the "reply message" API (POST /im/v1/messages/:message_id/reply) so the
-// reply lands under the original message / thread instead of creating a new
-// top-level message (which, in topic-enabled groups, would spawn a new topic).
-// Feishu automatically replies in thread form when the replied-to message is
-// already a thread message, so we leave reply_in_thread at its default (false).
-//
-// If the reply API fails with a fallback-eligible code (e.g. 230071 group does
-// not support reply-in-thread, 230019 topic gone, 230054 unsupported message
-// type), we retry once via the plain "send message" API so the reply still
-// reaches the user.
 func (a *Adapter) SendReply(ctx context.Context, incoming *im.IncomingMessage, reply *im.ReplyMessage) error {
 	accessToken, err := a.getTenantAccessToken(ctx)
 	if err != nil {
 		return fmt.Errorf("get access token: %w", err)
 	}
 
-	// Build text message content
-	content, _ := json.Marshal(map[string]string{"text": reply.Content})
-
-	// Reply payload (no receive_id — the path message_id locates the chat)
-	replyPayload := map[string]interface{}{
-		"msg_type": "text",
-		"content":  string(content),
+	// Determine receive_id_type and receive_id
+	receiveIDType := "open_id"
+	receiveID := incoming.UserID
+	if incoming.ChatType == im.ChatTypeGroup && incoming.ChatID != "" {
+		receiveIDType = "chat_id"
+		receiveID = incoming.ChatID
 	}
 
-	// Fallback payload (plain send-message API) — needs receive_id
-	receiveIDType, receiveID := a.resolveReceiveID(incoming)
-	fallbackPayload := map[string]interface{}{
+	// Build text message
+	content, _ := json.Marshal(map[string]string{"text": reply.Content})
+	payload := map[string]interface{}{
 		"receive_id": receiveID,
 		"msg_type":   "text",
 		"content":    string(content),
 	}
 
-	return a.sendWithFallback(ctx, accessToken, incoming, replyPayload, fallbackPayload, receiveIDType)
-}
-
-// resolveReceiveID computes the (receive_id_type, receive_id) pair used by the
-// plain "send message" API. Group chats target chat_id; direct chats target the
-// user's open_id. Used both for the fallback path and for legacy callers.
-func (a *Adapter) resolveReceiveID(incoming *im.IncomingMessage) (receiveIDType string, receiveID string) {
-	receiveIDType = "open_id"
-	receiveID = incoming.UserID
-	if incoming.ChatType == im.ChatTypeGroup && incoming.ChatID != "" {
-		receiveIDType = "chat_id"
-		receiveID = incoming.ChatID
-	}
-	return
-}
-
-// fallbackEligibleErrorCodes are Feishu API error codes for which replying via
-// the reply-message API cannot work (e.g. the group does not support threads,
-// the topic was deleted, the message type is unsupported). In these cases we
-// retry once via the plain send-message API so the reply still reaches the user.
-var fallbackEligibleErrorCodes = map[int]bool{
-	230019: true, // The topic does NOT exist.
-	230054: true, // This operation is not supported for this message type.
-	230071: true, // The group to which the message belongs does not support reply in thread.
-}
-
-// sendWithFallback sends a message via the reply-message API first
-// (POST /im/v1/messages/:message_id/reply), and on a fallback-eligible error
-// retries once via the plain send-message API (POST /im/v1/messages).
-//
-//   - replyPayload   — body for the reply API (no receive_id needed)
-//   - fallbackPayload — body for the send API (includes receive_id)
-//   - receiveIDType   — receive_id_type query param for the fallback send API
-func (a *Adapter) sendWithFallback(
-	ctx context.Context,
-	accessToken string,
-	incoming *im.IncomingMessage,
-	replyPayload, fallbackPayload map[string]interface{},
-	receiveIDType string,
-) error {
-	// If we have a usable message_id, try the reply API first so the reply
-	// lands under the original message / thread. If message_id is empty (rare:
-	// some event payloads omit it), skip straight to the fallback send API —
-	// the reply API needs a message_id in the path and can't work without one.
-	if incoming.MessageID != "" && feishuSafePathParam(incoming.MessageID) {
-		replyURL := a.api("/open-apis/im/v1/messages/%s/reply", incoming.MessageID)
-		code, msg, err := a.postFeishuMessage(ctx, accessToken, replyURL, replyPayload)
-		switch {
-		case err != nil:
-			// Network/transport error — try the fallback since send-message is
-			// a different endpoint that might succeed.
-			logger.Warnf(ctx, "[%s] reply API transport error (will try fallback): %v", a.region.Label, err)
-		case code == 0:
-			return nil
-		case !fallbackEligibleErrorCodes[code]:
-			return fmt.Errorf("%s reply api error: code=%d msg=%s", a.region.Label, code, msg)
-		default:
-			// Fallback-eligible: retry via plain send-message API.
-			logger.Warnf(ctx, "[%s] reply API returned code=%d msg=%s, falling back to send-message API",
-				a.region.Label, code, msg)
-		}
-	} else if incoming.MessageID != "" {
-		// message_id present but contains unsafe characters — refuse rather
-		// than put it in a URL path. Don't fall back either, since a malformed
-		// id suggests a tampered payload.
-		return fmt.Errorf("invalid message_id for reply API: %q", incoming.MessageID)
-	} else {
-		logger.Warnf(ctx,
-			"[%s] incoming message has no message_id; replying via send-message API (will not attach to thread)",
-			a.region.Label)
-	}
-
-	// Fallback: plain send-message API.
-	fallbackURL := a.api("/open-apis/im/v1/messages?receive_id_type=%s", receiveIDType)
-	code, msg, err := a.postFeishuMessage(ctx, accessToken, fallbackURL, fallbackPayload)
-	if err != nil {
-		return fmt.Errorf("send message (fallback): %w", err)
-	}
-	if code != 0 {
-		return fmt.Errorf("%s send api error: code=%d msg=%s", a.region.Label, code, msg)
-	}
-	return nil
-}
-
-// postFeishuMessage POSTs a JSON payload to a Feishu IM message API and returns
-// the (code, msg) from the response body. Shared by reply and send paths.
-func (a *Adapter) postFeishuMessage(ctx context.Context, accessToken, url string, payload map[string]interface{}) (code int, msg string, err error) {
 	payloadBytes, _ := json.Marshal(payload)
+
+	url := fmt.Sprintf("https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=%s", receiveIDType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payloadBytes))
 	if err != nil {
-		return 0, "", fmt.Errorf("create request: %w", err)
+		return fmt.Errorf("create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, "", fmt.Errorf("send request: %w", err)
+		return fmt.Errorf("send message: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -586,9 +475,13 @@ func (a *Adapter) postFeishuMessage(ctx context.Context, accessToken, url string
 		Msg  string `json:"msg"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return 0, "", fmt.Errorf("decode response: %w", err)
+		return fmt.Errorf("decode response: %w", err)
 	}
-	return result.Code, result.Msg, nil
+	if result.Code != 0 {
+		return fmt.Errorf("feishu api error: code=%d msg=%s", result.Code, result.Msg)
+	}
+
+	return nil
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -630,7 +523,7 @@ func (a *Adapter) DownloadFile(ctx context.Context, msg *im.IncomingMessage) (io
 		resourceType = "image"
 	}
 
-	apiURL := a.api("/open-apis/im/v1/messages/%s/resources/%s?type=%s",
+	apiURL := fmt.Sprintf("https://open.feishu.cn/open-apis/im/v1/messages/%s/resources/%s?type=%s",
 		msg.MessageID, msg.FileKey, resourceType)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
@@ -714,14 +607,12 @@ func (s *feishuStreamState) nextSeq() int {
 }
 
 // buildStreamingCardJSON builds a Card JSON 2.0 with streaming_mode enabled.
-// The placeholder text follows the region so Lark users see English rather than
-// the Chinese wording Feishu users expect.
-func buildStreamingCardJSON(region Region) string {
+func buildStreamingCardJSON() string {
 	card := map[string]interface{}{
 		"schema": "2.0",
 		"config": map[string]interface{}{
 			"streaming_mode": true,
-			"summary":        map[string]string{"content": region.ThinkingText},
+			"summary":        map[string]string{"content": "正在思考..."},
 		},
 		"header": map[string]interface{}{
 			"template": "blue",
@@ -731,7 +622,7 @@ func buildStreamingCardJSON(region Region) string {
 			"elements": []map[string]interface{}{
 				{
 					"tag":        "markdown",
-					"content":    "💭 " + region.ThinkingText,
+					"content":    "💭 正在思考...",
 					"text_size":  "normal",
 					"element_id": streamingElementID,
 				},
@@ -750,7 +641,7 @@ func (a *Adapter) StartStream(ctx context.Context, incoming *im.IncomingMessage)
 	}
 
 	// 1. Create card entity via CardKit API
-	cardJSON := buildStreamingCardJSON(a.region)
+	cardJSON := buildStreamingCardJSON()
 	cardID, err := a.cardkitCreate(ctx, accessToken, cardJSON)
 	if err != nil {
 		return "", fmt.Errorf("create card: %w", err)
@@ -766,7 +657,7 @@ func (a *Adapter) StartStream(ctx context.Context, incoming *im.IncomingMessage)
 	feishuStreams[cardID] = &feishuStreamState{createdAt: time.Now()}
 	feishuStreamsMu.Unlock()
 
-	logger.Infof(ctx, "[%s] Streaming started: card_id=%s", a.region.Label, cardID)
+	logger.Infof(ctx, "[Feishu] Streaming started: card_id=%s", cardID)
 	return cardID, nil
 }
 
@@ -797,12 +688,7 @@ func (a *Adapter) UpdateStreamContent(ctx context.Context, incoming *im.Incoming
 		return fmt.Errorf("get access token: %w", err)
 	}
 
-	// Feishu card markdown only accepts an uploaded image_key inside ![alt](...),
-	// not an external HTTP/COS URL. Convert markdown image URLs to image_keys
-	// (uploading on demand) so the card update does not fail with 200570.
-	content := a.resolveMarkdownImages(ctx, accessToken, fullContent)
-
-	return a.cardkitUpdateElement(ctx, accessToken, streamID, streamingElementID, content, seq)
+	return a.cardkitUpdateElement(ctx, accessToken, streamID, streamingElementID, fullContent, seq)
 }
 
 // FinalizeStream replaces the card with answer-only content.
@@ -836,10 +722,10 @@ func (a *Adapter) EndStream(ctx context.Context, incoming *im.IncomingMessage, s
 
 	// Turn off streaming_mode to remove loading indicator
 	if err := a.cardkitSetStreaming(ctx, accessToken, streamID, false, seq); err != nil {
-		logger.Warnf(ctx, "[%s] Failed to disable streaming_mode: %v", a.region.Label, err)
+		logger.Warnf(ctx, "[Feishu] Failed to disable streaming_mode: %v", err)
 	}
 
-	logger.Infof(ctx, "[%s] Streaming ended: card_id=%s", a.region.Label, streamID)
+	logger.Infof(ctx, "[Feishu] Streaming ended: card_id=%s", streamID)
 	return nil
 }
 
@@ -854,7 +740,7 @@ func (a *Adapter) cardkitCreate(ctx context.Context, accessToken, cardJSON strin
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		a.api("/open-apis/cardkit/v1/cards"), bytes.NewReader(payload))
+		"https://open.feishu.cn/open-apis/cardkit/v1/cards", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
@@ -895,12 +781,13 @@ func (a *Adapter) cardkitCreate(ctx context.Context, accessToken, cardJSON strin
 
 // sendCardByCardID sends a card_id as an interactive message.
 // POST /open-apis/im/v1/messages  with content={"type":"card","data":{"card_id":"…"}}
-// sendCardByCardID sends a card_id as an interactive message via the reply
-// message API so it lands under the original message / thread. Falls back to
-// the plain send-message API on fallback-eligible errors (e.g. group does not
-// support reply-in-thread).
 func (a *Adapter) sendCardByCardID(ctx context.Context, accessToken string, incoming *im.IncomingMessage, cardID string) error {
-	receiveIDType, receiveID := a.resolveReceiveID(incoming)
+	receiveIDType := "open_id"
+	receiveID := incoming.UserID
+	if incoming.ChatType == im.ChatTypeGroup && incoming.ChatID != "" {
+		receiveIDType = "chat_id"
+		receiveID = incoming.ChatID
+	}
 
 	// Key: type must be "card" (not "card_id")
 	content, _ := json.Marshal(map[string]interface{}{
@@ -908,19 +795,42 @@ func (a *Adapter) sendCardByCardID(ctx context.Context, accessToken string, inco
 		"data": map[string]string{"card_id": cardID},
 	})
 
-	// Reply payload (no receive_id) and fallback payload (with receive_id)
-	// share the same content/msg_type — only receive_id differs.
-	replyPayload := map[string]interface{}{
-		"msg_type": "interactive",
-		"content":  string(content),
-	}
-	fallbackPayload := map[string]interface{}{
+	payload, _ := json.Marshal(map[string]interface{}{
 		"receive_id": receiveID,
 		"msg_type":   "interactive",
 		"content":    string(content),
+	})
+
+	apiURL := fmt.Sprintf("https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=%s", receiveIDType)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("read response: %w", err)
 	}
 
-	return a.sendWithFallback(ctx, accessToken, incoming, replyPayload, fallbackPayload, receiveIDType)
+	var result struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return fmt.Errorf("decode: %w (body: %s)", err, string(respBody))
+	}
+	if result.Code != 0 {
+		return fmt.Errorf("send card error: code=%d msg=%s", result.Code, result.Msg)
+	}
+	return nil
 }
 
 // cardkitUpdateElement updates a card element's content for streaming.
@@ -931,7 +841,8 @@ func (a *Adapter) cardkitUpdateElement(ctx context.Context, accessToken, cardID,
 		"sequence": sequence,
 	})
 
-	apiURL := a.api("/open-apis/cardkit/v1/cards/%s/elements/%s/content", cardID, elementID)
+	apiURL := fmt.Sprintf("https://open.feishu.cn/open-apis/cardkit/v1/cards/%s/elements/%s/content",
+		cardID, elementID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, apiURL, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -958,172 +869,6 @@ func (a *Adapter) cardkitUpdateElement(ctx context.Context, accessToken, cardID,
 	return nil
 }
 
-// Card markdown image handling.
-//
-// Feishu card markdown images use the syntax ![hover_text](image_key) where the
-// value inside the parentheses MUST be an image_key obtained from the Feishu
-// "upload image" API. External HTTP/COS URLs are rejected with
-// code=200570 "card contains invalid image keys". WeKnora's content pipeline
-// rewrites provider:// storage URLs to signed HTTP URLs, so by the time content
-// reaches the card we must download each referenced image and re-upload it to
-// Feishu to obtain a usable image_key.
-
-// feishuMarkdownImageRe matches a markdown image whose target is an http(s) URL.
-var feishuMarkdownImageRe = regexp.MustCompile(`!\[([^\]]*)\]\((https?://[^)\s]+)\)`)
-
-// feishuMaxImageBytes caps the download size of an image before uploading to
-// Feishu (Feishu's limit is 10MB; keep a small margin).
-const feishuMaxImageBytes = 10 << 20
-
-var (
-	feishuImageKeyMu    sync.Mutex
-	feishuImageKeyCache = make(map[string]string)
-	// feishuImageDownloadClient validates resolved IPs before connecting so that
-	// downloading a URL embedded in model/knowledge content cannot be abused for
-	// SSRF against internal services.
-	feishuImageDownloadClient = utils.NewSSRFSafeHTTPClient(utils.DefaultSSRFSafeHTTPClientConfig())
-)
-
-// imageCacheKey normalizes a URL for caching by dropping the query string, so a
-// COS/MinIO signed URL (whose signature changes every request) maps to a stable
-// key across streaming updates of the same object.
-func imageCacheKey(rawURL string) string {
-	if i := strings.IndexByte(rawURL, '?'); i >= 0 {
-		return rawURL[:i]
-	}
-	return rawURL
-}
-
-// resolveMarkdownImages replaces the URL inside every ![alt](httpURL) with a
-// Feishu image_key. On failure it degrades the image to a plain text link so the
-// rest of the card still renders instead of failing the whole update.
-func (a *Adapter) resolveMarkdownImages(ctx context.Context, accessToken, content string) string {
-	if !strings.Contains(content, "![") {
-		return content
-	}
-	return feishuMarkdownImageRe.ReplaceAllStringFunc(content, func(match string) string {
-		sub := feishuMarkdownImageRe.FindStringSubmatch(match)
-		alt, rawURL := sub[1], sub[2]
-		imgKey, err := a.imageKeyForURL(ctx, accessToken, rawURL)
-		if err != nil || imgKey == "" {
-			logger.Warnf(ctx, "[%s] image upload failed, degrading to link: url=%s err=%v", a.region.Label, rawURL, err)
-			label := alt
-			if label == "" {
-				label = a.region.ImageFallbackLabel
-			}
-			return fmt.Sprintf("[%s](%s)", label, rawURL)
-		}
-		return fmt.Sprintf("![%s](%s)", alt, imgKey)
-	})
-}
-
-// imageKeyForURL returns a Feishu image_key for the given URL, uploading it if
-// not already cached.
-func (a *Adapter) imageKeyForURL(ctx context.Context, accessToken, rawURL string) (string, error) {
-	// image_keys are issued per app on a single cloud. Scope the cache by app so
-	// a key uploaded by a Feishu app is never handed to a Lark app (or to another
-	// tenant's app), which would fail the card update with code=200570.
-	key := a.appID + "\x00" + imageCacheKey(rawURL)
-
-	feishuImageKeyMu.Lock()
-	if v, ok := feishuImageKeyCache[key]; ok {
-		feishuImageKeyMu.Unlock()
-		return v, nil
-	}
-	feishuImageKeyMu.Unlock()
-
-	imgKey, err := a.uploadImageFromURL(ctx, accessToken, rawURL)
-	if err != nil {
-		return "", err
-	}
-
-	feishuImageKeyMu.Lock()
-	feishuImageKeyCache[key] = imgKey
-	feishuImageKeyMu.Unlock()
-	return imgKey, nil
-}
-
-// uploadImageFromURL downloads the image at rawURL and uploads it to Feishu,
-// returning the resulting image_key.
-// POST /open-apis/im/v1/images  (multipart: image_type=message, image=<binary>)
-func (a *Adapter) uploadImageFromURL(ctx context.Context, accessToken, rawURL string) (string, error) {
-	if err := utils.ValidateURLForSSRF(rawURL); err != nil {
-		return "", fmt.Errorf("ssrf validation: %w", err)
-	}
-
-	imgReq, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", err
-	}
-	imgResp, err := feishuImageDownloadClient.Do(imgReq)
-	if err != nil {
-		return "", fmt.Errorf("download image: %w", err)
-	}
-	defer imgResp.Body.Close()
-	if imgResp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download image: status=%d", imgResp.StatusCode)
-	}
-
-	imgData, err := io.ReadAll(io.LimitReader(imgResp.Body, feishuMaxImageBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read image: %w", err)
-	}
-	if len(imgData) == 0 {
-		return "", fmt.Errorf("empty image body")
-	}
-	if len(imgData) > feishuMaxImageBytes {
-		return "", fmt.Errorf("image exceeds %d bytes", feishuMaxImageBytes)
-	}
-
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	if err := writer.WriteField("image_type", "message"); err != nil {
-		return "", err
-	}
-	part, err := writer.CreateFormFile("image", "image")
-	if err != nil {
-		return "", err
-	}
-	if _, err := part.Write(imgData); err != nil {
-		return "", err
-	}
-	if err := writer.Close(); err != nil {
-		return "", err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		a.api("/open-apis/im/v1/images"), &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("upload image: %w", err)
-	}
-	defer resp.Body.Close()
-
-	var result struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			ImageKey string `json:"image_key"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("decode upload response: %w", err)
-	}
-	if result.Code != 0 {
-		return "", fmt.Errorf("upload image error: code=%d msg=%s", result.Code, result.Msg)
-	}
-	if result.Data.ImageKey == "" {
-		return "", fmt.Errorf("upload image: empty image_key")
-	}
-	return result.Data.ImageKey, nil
-}
-
 // cardkitSetStreaming updates the card's streaming_mode setting.
 // PATCH /open-apis/cardkit/v1/cards/:card_id/settings
 func (a *Adapter) cardkitSetStreaming(ctx context.Context, accessToken, cardID string, streaming bool, sequence int) error {
@@ -1135,7 +880,7 @@ func (a *Adapter) cardkitSetStreaming(ctx context.Context, accessToken, cardID s
 		"sequence": sequence,
 	})
 
-	apiURL := a.api("/open-apis/cardkit/v1/cards/%s/settings", cardID)
+	apiURL := fmt.Sprintf("https://open.feishu.cn/open-apis/cardkit/v1/cards/%s/settings", cardID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, apiURL, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -1178,7 +923,7 @@ func (a *Adapter) getTenantAccessToken(ctx context.Context) (string, error) {
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		a.api("/open-apis/auth/v3/tenant_access_token/internal"),
+		"https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
 		bytes.NewReader(payload))
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)

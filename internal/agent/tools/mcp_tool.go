@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/types"
+	mcpclient "github.com/mark3labs/mcp-go/client"
 )
 
 type MCPInput = map[string]any
@@ -22,24 +22,15 @@ type MCPTool struct {
 	mcpTool    *types.MCPTool
 	mcpManager *mcp.MCPManager
 	gate       approval.MCPApproval // optional human approval before CallTool (issue #1173)
-	// authWaitTimeoutSeconds carries the agent-level, user-configured OAuth wait
-	// timeout (seconds) applied when a tool call triggers in-conversation auth.
-	// <=0 uses the gate's configured default.
-	authWaitTimeoutSeconds int
 }
 
-// NewMCPTool creates a new MCP tool wrapper. authWaitTimeoutSeconds carries the
-// agent-level OAuth wait timeout applied when a tool call triggers in-conversation auth.
-func NewMCPTool(
-	service *types.MCPService, mcpTool *types.MCPTool,
-	mcpManager *mcp.MCPManager, gate approval.MCPApproval, authWaitTimeoutSeconds int,
-) *MCPTool {
+// NewMCPTool creates a new MCP tool wrapper
+func NewMCPTool(service *types.MCPService, mcpTool *types.MCPTool, mcpManager *mcp.MCPManager, gate approval.MCPApproval) *MCPTool {
 	return &MCPTool{
-		service:                service,
-		mcpTool:                mcpTool,
-		mcpManager:             mcpManager,
-		gate:                   gate,
-		authWaitTimeoutSeconds: authWaitTimeoutSeconds,
+		service:    service,
+		mcpTool:    mcpTool,
+		mcpManager: mcpManager,
+		gate:       gate,
 	}
 }
 
@@ -182,48 +173,45 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		}
 	}
 
+	// Get or create MCP client
+	client, err := t.mcpManager.GetOrCreateClient(ctx, t.service)
+	if err != nil {
+		logger.GetLogger(ctx).Errorf("Failed to get MCP client: %v", err)
+		return &types.ToolResult{
+			Success: false,
+			Error:   oauthAwareConnectError(t.service, err),
+		}, nil
+	}
+
+	// For stdio transport, ensure connection is released after use
 	isStdio := t.service.TransportType == types.MCPTransportStdio
-	meta, _ := ToolExecFromContext(ctx)
-	oauthSess := oauthSessionFromToolExec(ctx, meta).withAuthWaitTimeout(t.authWaitTimeoutSeconds)
-	toolCallID := ""
-	if meta != nil {
-		toolCallID = meta.ToolCallID
-	}
-
-	connectAndCall := func(callCtx context.Context) (*mcp.CallToolResult, error) {
-		client, err := getOrCreateMCPClientWithOAuthRetry(
-			callCtx, t.mcpManager, t.service, t.gate, oauthSess, t.mcpTool.Name, toolCallID,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if isStdio {
-			defer func() {
-				if derr := client.Disconnect(); derr != nil {
-					logger.GetLogger(callCtx).Warnf("Failed to disconnect stdio MCP client: %v", derr)
-				} else {
-					logger.GetLogger(callCtx).Infof("Stdio MCP client disconnected after tool execution")
-				}
-			}()
-		}
-
-		result, err := client.CallTool(callCtx, t.mcpTool.Name, input)
-		if err != nil && !isStdio {
-			logger.GetLogger(callCtx).Warnf("MCP tool call failed, retrying with fresh connection: %v", err)
-			_ = client.Disconnect()
-
-			client, err = getOrCreateMCPClientWithOAuthRetry(
-				callCtx, t.mcpManager, t.service, t.gate, oauthSess, t.mcpTool.Name, toolCallID,
-			)
-			if err != nil {
-				return nil, err
+	if isStdio {
+		defer func() {
+			if err := client.Disconnect(); err != nil {
+				logger.GetLogger(ctx).Warnf("Failed to disconnect stdio MCP client: %v", err)
+			} else {
+				logger.GetLogger(ctx).Infof("Stdio MCP client disconnected after tool execution")
 			}
-			result, err = client.CallTool(callCtx, t.mcpTool.Name, input)
-		}
-		return result, err
+		}()
 	}
 
-	result, err := connectAndCall(ctx)
+	// Call the tool via MCP (with one reconnection retry on failure)
+	result, err := client.CallTool(ctx, t.mcpTool.Name, input)
+	if err != nil && !isStdio {
+		logger.GetLogger(ctx).Warnf("MCP tool call failed, retrying with fresh connection: %v", err)
+		_ = client.Disconnect()
+
+		client, err = t.mcpManager.GetOrCreateClient(ctx, t.service)
+		if err != nil {
+			logger.GetLogger(ctx).Errorf("Failed to reconnect MCP client: %v", err)
+			return &types.ToolResult{
+				Success: false,
+				Error:   oauthAwareConnectError(t.service, err),
+			}, nil
+		}
+
+		result, err = client.CallTool(ctx, t.mcpTool.Name, input)
+	}
 	if err != nil {
 		logger.GetLogger(ctx).Errorf("MCP tool call failed: %v", err)
 		return &types.ToolResult{
@@ -387,6 +375,38 @@ func extractContentText(content []mcp.ContentItem) string {
 	return strings.Join(textParts, "\n")
 }
 
+// oauthAwareConnectError turns a low-level MCP connect/call error into a
+// message the agent (and ultimately the user) can act on. For OAuth services
+// that have not been authorized — or whose token expired and could not be
+// refreshed — the underlying library surfaces an authorization-required error;
+// we translate that into an explicit instruction to authorize, instead of an
+// opaque "connection failed".
+func oauthAwareConnectError(service *types.MCPService, err error) string {
+	if service.AuthConfig.IsOAuth() && isAuthorizationRequired(err) {
+		return fmt.Sprintf(
+			"MCP service %q requires OAuth authorization. Please open the service settings "+
+				"and click \"Authorize\" to grant access, then retry.",
+			service.Name,
+		)
+	}
+	return fmt.Sprintf("Failed to connect to MCP service: %v", err)
+}
+
+// isAuthorizationRequired reports whether err indicates the OAuth flow has not
+// been completed (no valid token / 401).
+func isAuthorizationRequired(err error) bool {
+	if err == nil {
+		return false
+	}
+	if mcpclient.IsOAuthAuthorizationRequiredError(err) || mcpclient.IsAuthorizationRequiredError(err) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "authorization required") ||
+		strings.Contains(msg, "no valid token") ||
+		strings.Contains(msg, "401")
+}
+
 // sanitizeName sanitizes a name to create a valid identifier
 func sanitizeName(name string) string {
 	// Replace invalid characters with underscores
@@ -405,19 +425,16 @@ func sanitizeName(name string) string {
 	return result.String()
 }
 
-// RegisterMCPTools registers MCP tools from given services. It returns the
-// number of tools registered. oauthSess enables in-conversation OAuth when tool
-// discovery requires authorization.
+// RegisterMCPTools registers MCP tools from given services
 func RegisterMCPTools(
 	ctx context.Context,
 	registry *ToolRegistry,
 	services []*types.MCPService,
 	mcpManager *mcp.MCPManager,
 	gate approval.MCPApproval,
-	oauthSess *MCPOAuthSession,
-) (int, error) {
+) error {
 	if len(services) == 0 {
-		return 0, nil
+		return nil
 	}
 
 	// Use provided context, but don't add timeout here
@@ -432,21 +449,13 @@ func RegisterMCPTools(
 		defer cancel()
 	}
 
-	registered := 0
-	authWaitTimeoutSeconds := 0
-	if oauthSess != nil {
-		authWaitTimeoutSeconds = oauthSess.AuthWaitTimeoutSeconds
-	}
-	regOAuth := oauthSessionForRegistration(ctx, oauthSess, listToolsTimeout)
 	for _, service := range services {
 		if !service.Enabled {
 			continue
 		}
 
-		toolCallID := "mcp-register-" + service.ID
-		client, err := getOrCreateMCPClientWithOAuthRetry(
-			ctx, mcpManager, service, gate, regOAuth, "", toolCallID,
-		)
+		// Get or create client (this may take time, but has its own timeout)
+		client, err := mcpManager.GetOrCreateClient(ctx, service)
 		if err != nil {
 			logger.GetLogger(ctx).Errorf("Failed to create MCP client for service %s: %v", service.Name, err)
 			continue
@@ -472,9 +481,7 @@ func RegisterMCPTools(
 			logger.GetLogger(ctx).Warnf("Failed to list tools from MCP service %s (will retry with fresh connection): %v", service.Name, err)
 			_ = client.Disconnect()
 
-			client, err = getOrCreateMCPClientWithOAuthRetry(
-				ctx, mcpManager, service, gate, regOAuth, "", toolCallID,
-			)
+			client, err = mcpManager.GetOrCreateClient(ctx, service)
 			if err != nil {
 				logger.GetLogger(ctx).Errorf("Failed to reconnect MCP client for service %s: %v", service.Name, err)
 				continue
@@ -492,7 +499,7 @@ func RegisterMCPTools(
 
 		// Register each tool
 		for _, mcpTool := range mcpTools {
-			tool := NewMCPTool(service, mcpTool, mcpManager, gate, authWaitTimeoutSeconds)
+			tool := NewMCPTool(service, mcpTool, mcpManager, gate)
 			toolName := tool.Name()
 
 			// Check for name collision before registering (first-wins policy).
@@ -506,36 +513,11 @@ func RegisterMCPTools(
 			}
 
 			registry.RegisterTool(tool)
-			registered++
 			logger.GetLogger(ctx).Infof("Registered MCP tool: %s from service: %s", toolName, service.Name)
 		}
 	}
 
-	return registered, nil
-}
-
-// MCPToolNamesByServiceID returns registered MCP tool names grouped by service ID.
-func MCPToolNamesByServiceID(registry *ToolRegistry) map[string][]string {
-	if registry == nil {
-		return nil
-	}
-	out := make(map[string][]string)
-	for _, name := range registry.ListTools() {
-		tool, err := registry.GetTool(name)
-		if err != nil {
-			continue
-		}
-		mcpTool, ok := tool.(*MCPTool)
-		if !ok || mcpTool.service == nil {
-			continue
-		}
-		sid := mcpTool.service.ID
-		out[sid] = append(out[sid], name)
-	}
-	for sid := range out {
-		sort.Strings(out[sid])
-	}
-	return out
+	return nil
 }
 
 // GetMCPToolsInfo returns information about available MCP tools

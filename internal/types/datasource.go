@@ -14,10 +14,7 @@ import (
 // Data source types and constants
 const (
 	// Connector types
-	ConnectorTypeFeishu = "feishu"
-	// ConnectorTypeLark is Feishu's international edition (open.larksuite.com).
-	// It shares the Feishu connector; only the API host and tenant differ.
-	ConnectorTypeLark        = "lark"
+	ConnectorTypeFeishu      = "feishu"
 	ConnectorTypeNotion      = "notion"
 	ConnectorTypeConfluence  = "confluence"
 	ConnectorTypeYuque       = "yuque"
@@ -29,6 +26,8 @@ const (
 	ConnectorTypeSlack       = "slack"
 	ConnectorTypeIMAP        = "imap"
 	ConnectorTypeRSS         = "rss"
+	ConnectorTypeWebDAV      = "webdav"
+	ConnectorTypeLocalFolder = "local-folder"
 
 	// Sync modes
 	SyncModeIncremental = "incremental"
@@ -57,7 +56,7 @@ type DataSource struct {
 	// Unique identifier
 	ID string `json:"id" gorm:"type:varchar(36);primaryKey"`
 
-	// Workspace ID for multi-workspace isolation
+	// Tenant ID for multi-tenancy
 	TenantID uint64 `json:"tenant_id" gorm:"index"`
 
 	// Target knowledge base ID
@@ -140,7 +139,7 @@ type SyncLog struct {
 	// Reference to the data source
 	DataSourceID string `json:"data_source_id" gorm:"index"`
 
-	// Workspace ID
+	// Tenant ID
 	TenantID uint64 `json:"tenant_id" gorm:"index"`
 
 	// Sync status: running, success, partial, failed, canceled
@@ -372,7 +371,7 @@ type DataSourceSyncPayload struct {
 	// Data source ID to sync
 	DataSourceID string `json:"data_source_id"`
 
-	// Workspace ID
+	// Tenant ID
 	TenantID uint64 `json:"tenant_id"`
 
 	// Sync log ID (for tracking)

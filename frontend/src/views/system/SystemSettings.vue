@@ -55,6 +55,29 @@
       </p>
     </div>
 
+    <!--
+      Priority hint. We surface the 3-tier resolver semantics inline so
+      operators don't have to dig through code to figure out why a value
+      they set in env "doesn't show up" — once a row is overridden in
+      the UI, env is shadowed until the row is cleared. The "已覆盖"
+      badge per row is the per-key signal; this block is the global key.
+      Hand-rolled panel rather than t-alert because the default alert
+      slot rendering hid most of the body text in TDesign's layout.
+    -->
+    <div class="priority-hint">
+      <div class="priority-hint-header">
+        <t-icon name="info-circle-filled" class="priority-hint-icon" />
+        <span class="priority-hint-title">
+          {{ t('system.globalSettings.priorityHint.title') }}
+        </span>
+      </div>
+      <ul class="priority-hint-list">
+        <li>{{ t('system.globalSettings.priorityHint.tier1') }}</li>
+        <li>{{ t('system.globalSettings.priorityHint.tier2') }}</li>
+        <li>{{ t('system.globalSettings.priorityHint.tier3') }}</li>
+      </ul>
+    </div>
+
     <div v-if="loading && settings.length === 0" class="loading-state">
       <t-loading :text="t('system.globalSettings.loading')" />
     </div>
@@ -64,77 +87,7 @@
       <span>{{ t('system.globalSettings.empty') }}</span>
     </div>
 
-    <template v-else>
-      <div class="settings-overview">
-        <div class="auto-save-note">
-          <t-icon name="check-circle" />
-          <span>{{ t('system.globalSettings.autoSaveHint') }}</span>
-        </div>
-        <div class="settings-overview-tags" aria-live="polite">
-          <t-tag theme="success" variant="light" size="small">
-            {{ t('system.globalSettings.summary.overridden', { count: overriddenCount }) }}
-          </t-tag>
-          <t-tag theme="warning" variant="light" size="small">
-            {{ t('system.globalSettings.summary.restart', { count: restartRequiredCount }) }}
-          </t-tag>
-        </div>
-      </div>
-
-      <!-- Resolver details matter, but are secondary to finding the setting
-           itself. Keep them one click away instead of occupying the first
-           viewport on every visit. Native details/summary also gives us a
-           keyboard-accessible disclosure without extra state. -->
-      <details class="config-source-details">
-        <summary>
-          <span class="config-source-summary">
-            <t-icon name="info-circle" />
-            {{ t('system.globalSettings.priorityHint.disclosure') }}
-          </span>
-          <t-icon name="chevron-down" class="config-source-chevron" />
-        </summary>
-        <ul class="priority-hint-list">
-          <li>{{ t('system.globalSettings.priorityHint.tier1') }}</li>
-          <li>{{ t('system.globalSettings.priorityHint.tier2') }}</li>
-          <li>{{ t('system.globalSettings.priorityHint.tier3') }}</li>
-        </ul>
-      </details>
-
-      <t-tabs v-model="activeSettingsSection" class="settings-section-tabs">
-        <t-tab-panel value="access" :label="sectionTabLabel('access')" />
-        <t-tab-panel value="tenant" :label="sectionTabLabel('tenant')" />
-        <t-tab-panel value="runtime" :label="sectionTabLabel('runtime')" />
-        <t-tab-panel value="security" :label="sectionTabLabel('security')" />
-        <t-tab-panel
-          v-if="hasUnknownSettings"
-          value="other"
-          :label="sectionTabLabel('other')"
-        />
-      </t-tabs>
-
-      <section class="settings-section-panel" :aria-labelledby="`settings-section-${activeSettingsSection}`">
-        <div class="settings-section-intro">
-          <div>
-            <h3 :id="`settings-section-${activeSettingsSection}`">{{ activeSectionTitle }}</h3>
-            <p>{{ activeSectionDescription }}</p>
-          </div>
-          <t-tag v-if="activeSettingsSection === 'runtime'" theme="warning" variant="light" size="small">
-            {{ t('system.globalSettings.sections.runtime.restartHint') }}
-          </t-tag>
-        </div>
-
-        <div
-          v-if="activeSettingsSection === 'runtime'"
-          class="runtime-table-header"
-          aria-hidden="true"
-        >
-          <span>{{ t('system.globalSettings.runtimeTable.setting') }}</span>
-          <span>{{ t('system.globalSettings.runtimeTable.value') }}</span>
-        </div>
-
-        <div
-          class="settings-group"
-          :class="{ 'settings-group--runtime': activeSettingsSection === 'runtime' }"
-        >
+    <div v-else class="settings-group">
       <!--
         System-admins management. Visually identical to SSRF whitelist
         (a tag-input with one entry per email). NOT a system_setting
@@ -145,14 +98,11 @@
         tags (they can't revoke themselves anyway, and showing a tag
         that can't be removed is worse than not showing it).
       -->
-          <div v-if="activeSettingsSection === 'access'" class="setting-row setting-row--admin">
+      <div class="setting-row">
         <div class="setting-info">
-              <div class="setting-label">
+          <label class="setting-label">
             <span>{{ t('system.globalSettings.admins.label') }}</span>
-                <t-tag theme="danger" variant="light" size="small" class="setting-badge">
-                  {{ t('system.globalSettings.badgeHighRisk') }}
-                </t-tag>
-              </div>
+          </label>
           <p class="desc">{{ t('system.globalSettings.admins.description') }}</p>
         </div>
         <div class="setting-control">
@@ -173,7 +123,6 @@
                 <t-tag-input
                   v-model="adminEmails"
                   :placeholder="t('system.globalSettings.admins.placeholder')"
-                      :aria-label="t('system.globalSettings.admins.label')"
                   :disabled="adminBusy"
                   class="setting-input setting-input--wide"
                   clearable
@@ -181,44 +130,25 @@
                 />
               </div>
             </t-popconfirm>
-                <div v-if="adminBusy" class="setting-save-state" role="status">
-                  <t-loading size="small" />
-                  <span>{{ t('system.globalSettings.saving') }}</span>
-                </div>
+            <t-loading v-if="adminBusy" size="small" class="setting-saving" />
           </div>
         </div>
       </div>
 
-          <div v-if="activeSettingsSection === 'access'" class="setting-row setting-row--password-reset">
-            <div class="setting-info">
-              <div class="setting-label">
-                <span>{{ t('system.globalSettings.passwordReset.label') }}</span>
-                <t-tag theme="danger" variant="light" size="small" class="setting-badge">
-                  {{ t('system.globalSettings.badgeHighRisk') }}
-                </t-tag>
-              </div>
-              <p class="desc">{{ t('system.globalSettings.passwordReset.description') }}</p>
-            </div>
-            <div class="setting-control">
-              <t-button
-                theme="danger"
-                variant="text"
-                class="password-reset-trigger"
-                @click="openPasswordResetDialog"
-              >
-                <template #icon><t-icon name="lock-on" /></template>
-                {{ t('system.globalSettings.passwordReset.action') }}
-              </t-button>
-            </div>
-          </div>
-
+      <!--
+        Flat list — no category grouping. The registry is small enough
+        (single digits) that section headers add visual noise without
+        helping discovery; if it grows past ~10 keys we'll bring back
+        grouping with a real visual treatment instead of a tiny caps
+        label.
+      -->
       <div
-            v-for="item in activeSectionSettings"
+        v-for="item in settings"
         :key="item.key"
         class="setting-row"
       >
         <div class="setting-info">
-              <div class="setting-label">
+          <label class="setting-label">
             <span>{{ keyLabel(item.key) }}</span>
             <t-tag
               v-if="item.requires_restart"
@@ -235,13 +165,6 @@
               class="setting-badge"
             >{{ t('system.globalSettings.badgeSecret') }}</t-tag>
             <t-tag
-                  v-if="isHighImpactKey(item.key)"
-                  theme="danger"
-                  variant="light"
-                  size="small"
-                  class="setting-badge"
-                >{{ t('system.globalSettings.badgeHighRisk') }}</t-tag>
-                <t-tag
               v-if="hasOverride(item)"
               theme="success"
               variant="light"
@@ -249,7 +172,7 @@
               class="setting-badge"
               :title="t('system.globalSettings.badgeOverrideTooltip')"
             >{{ t('system.globalSettings.badgeOverride') }}</t-tag>
-              </div>
+          </label>
           <p v-if="settingDescription(item)" class="desc">{{ settingDescription(item) }}</p>
           <div v-if="modifiedMeta(item)" class="setting-meta">
             {{ t('system.globalSettings.modifiedAt', { value: modifiedMeta(item) }) }}
@@ -284,7 +207,6 @@
               <t-select
                 v-model="editValues[item.key]"
                 :options="enumOptions(item)"
-                    :aria-label="keyLabel(item.key)"
                 :disabled="savingKey === item.key"
                 class="setting-input"
                 @change="onHighRiskSelectChange(item)"
@@ -295,7 +217,6 @@
             v-else-if="hasEnum(item)"
             v-model="editValues[item.key]"
             :options="enumOptions(item)"
-                :aria-label="keyLabel(item.key)"
             :disabled="savingKey === item.key"
             class="setting-input"
             @change="onChange(item)"
@@ -303,7 +224,6 @@
           <t-switch
             v-else-if="item.value_type === 'bool'"
             v-model="editValues[item.key]"
-                :aria-label="keyLabel(item.key)"
             :disabled="savingKey === item.key"
             @change="onChange(item)"
           />
@@ -311,11 +231,10 @@
             v-else-if="item.value_type === 'int'"
             v-model="editValues[item.key]"
             :placeholder="placeholderFor(item)"
-                :aria-label="keyLabel(item.key)"
             :disabled="savingKey === item.key"
             theme="normal"
             :step="1"
-            :min="minimumFor(item)"
+            :min="0"
             class="setting-input"
             @blur="onChange(item)"
           />
@@ -337,7 +256,6 @@
                 :key="`ssrf-tag-${ssrfTagInputKey()}`"
                 :model-value="ssrfWhitelistModelValue()"
                 :placeholder="emptyListPlaceholder"
-                    :aria-label="keyLabel(item.key)"
                 :disabled="savingKey === item.key"
                 class="setting-input setting-input--wide"
                 clearable
@@ -349,7 +267,6 @@
             v-else
             v-model="editValues[item.key]"
             :placeholder="placeholderFor(item)"
-                :aria-label="keyLabel(item.key)"
             :disabled="savingKey === item.key"
             class="setting-input"
             clearable
@@ -361,18 +278,11 @@
             a PUT is in flight; the controls stay disabled (see
             :disabled bindings above) so concurrent edits can't race.
           -->
-              <div v-if="savingKey === item.key" class="setting-save-state" role="status">
-                <t-loading size="small" />
-                <span>{{ t('system.globalSettings.saving') }}</span>
-              </div>
-              <div
-                v-else-if="savedKey === item.key"
-                class="setting-save-state setting-save-state--success"
-                role="status"
-              >
-                <t-icon name="check-circle-filled" />
-                <span>{{ t('system.globalSettings.saved') }}</span>
-              </div>
+          <t-loading
+            v-if="savingKey === item.key"
+            size="small"
+            class="setting-saving"
+          />
           </div>
 
           <!--
@@ -440,77 +350,7 @@
           </div>
         </div>
       </div>
-        </div>
-      </section>
-      <div class="sr-only" role="status" aria-live="polite">{{ saveAnnouncement }}</div>
-    </template>
-    <t-dialog
-      v-model:visible="passwordResetVisible"
-      :header="t('system.globalSettings.passwordReset.dialogTitle')"
-      width="440px"
-      placement="center"
-      dialog-class-name="password-reset-dialog"
-      :confirm-btn="{
-        content: t('system.globalSettings.passwordReset.confirmBtn'),
-        theme: 'danger',
-        loading: passwordResetSubmitting,
-      }"
-      :cancel-btn="{
-        content: t('system.globalSettings.confirm.cancelBtn'),
-        variant: 'outline',
-      }"
-      :close-on-overlay-click="!passwordResetSubmitting"
-      :close-btn="!passwordResetSubmitting"
-      @confirm="submitPasswordReset"
-      @close="resetPasswordResetForm"
-    >
-      <t-alert
-        theme="warning"
-        :message="t('system.globalSettings.passwordReset.warning')"
-        class="password-reset-warning"
-      />
-      <t-form
-        ref="passwordResetFormRef"
-        :data="passwordResetForm"
-        :rules="passwordResetRules"
-        label-align="top"
-        class="password-reset-form"
-      >
-        <t-form-item :label="t('system.globalSettings.passwordReset.emailLabel')" name="email">
-          <t-input
-            v-model="passwordResetForm.email"
-            type="email"
-            clearable
-            autocomplete="off"
-            :disabled="passwordResetSubmitting"
-            :placeholder="t('system.globalSettings.passwordReset.emailPlaceholder')"
-          />
-        </t-form-item>
-        <t-form-item :label="t('system.globalSettings.passwordReset.newPasswordLabel')" name="newPassword">
-          <t-input
-            v-model="passwordResetForm.newPassword"
-            type="password"
-            autocomplete="new-password"
-            :disabled="passwordResetSubmitting"
-            :placeholder="t('system.globalSettings.passwordReset.newPasswordPlaceholder')"
-          >
-            <template #prefix-icon><t-icon name="lock-on" /></template>
-          </t-input>
-        </t-form-item>
-        <t-form-item :label="t('system.globalSettings.passwordReset.confirmPasswordLabel')" name="confirmPassword">
-          <t-input
-            v-model="passwordResetForm.confirmPassword"
-            type="password"
-            autocomplete="new-password"
-            :disabled="passwordResetSubmitting"
-            :placeholder="t('system.globalSettings.passwordReset.confirmPasswordPlaceholder')"
-            @enter="submitPasswordReset"
-          >
-            <template #prefix-icon><t-icon name="lock-on" /></template>
-          </t-input>
-        </t-form-item>
-      </t-form>
-    </t-dialog>
+    </div>
 
     <!-- Platform audit-log drawer. Lazy-loaded on first open; closing
          and reopening doesn't re-fetch (refresh is explicit via the
@@ -658,7 +498,6 @@
 import { ref, reactive, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
-import type { FormInstanceFunctions, FormRule } from 'tdesign-vue-next'
 import {
   listSystemSettings,
   updateSystemSetting,
@@ -667,7 +506,6 @@ import {
   listSystemAdmins,
   promoteUserToSystemAdmin,
   revokeSystemAdmin,
-  resetUserPassword,
   listSystemAuditLog,
   type SystemSettingItem,
   type AuditLog,
@@ -704,18 +542,8 @@ const HIGH_RISK_KEYS = new Set<string>([
   'auth.registration_mode',
 ])
 
-const HIGH_IMPACT_KEYS = new Set<string>([
-  'auth.registration_mode',
-  'tenant.auto_create_api_key',
-  'ssrf.whitelist',
-])
-
 function isHighRiskKey(key: string): boolean {
   return HIGH_RISK_KEYS.has(key)
-}
-
-function isHighImpactKey(key: string): boolean {
-  return HIGH_IMPACT_KEYS.has(key)
 }
 
 type PopconfirmBtn = { content: string; theme?: 'primary' | 'danger' | 'warning' }
@@ -786,86 +614,6 @@ const emptyListPlaceholder = computed(() => t('system.globalSettings.tagInputPla
 const settings = ref<SystemSettingItem[]>([])
 const loading = ref(false)
 const savingKey = ref<string | null>(null)
-const savedKey = ref<string | null>(null)
-const saveAnnouncement = ref('')
-let savedKeyTimer: ReturnType<typeof setTimeout> | null = null
-
-type SettingsSection = 'access' | 'tenant' | 'runtime' | 'security' | 'other'
-
-// Product-oriented order, rather than the registry's alphabetical key order.
-// Unknown/out-of-band rows remain visible in a conditional "Other" tab so the
-// backend's diagnostic contract is preserved when a deployment contains an
-// unexpected key.
-const SETTINGS_SECTION_KEYS: Record<Exclude<SettingsSection, 'other'>, readonly string[]> = {
-  access: [
-    'auth.registration_mode',
-    'auth.default_tenant_mode',
-    'tenant.self_service_creation_enabled',
-    'tenant.max_owned_per_user',
-  ],
-  tenant: [
-    'tenant.default_storage_quota_gb',
-    'tenant.auto_create_api_key',
-  ],
-  runtime: [
-    'asynq.core_concurrency',
-    'asynq.enrichment_concurrency',
-    'asynq.postprocess_concurrency',
-    'asynq.maintenance_concurrency',
-    'asynq.shared_concurrency',
-    'asynq.wiki_concurrency',
-    'model.max_concurrency',
-  ],
-  security: ['ssrf.whitelist'],
-}
-
-const activeSettingsSection = ref<SettingsSection>('access')
-const knownSettingKeys = new Set(Object.values(SETTINGS_SECTION_KEYS).flat())
-const settingsByKey = computed(() => new Map(settings.value.map((item) => [item.key, item])))
-const unknownSettings = computed(() => settings.value.filter((item) => !knownSettingKeys.has(item.key)))
-const hasUnknownSettings = computed(() => unknownSettings.value.length > 0)
-
-watch(hasUnknownSettings, (hasUnknown) => {
-  if (!hasUnknown && activeSettingsSection.value === 'other') {
-    activeSettingsSection.value = 'access'
-  }
-})
-
-const activeSectionSettings = computed(() => {
-  if (activeSettingsSection.value === 'other') return unknownSettings.value
-  return SETTINGS_SECTION_KEYS[activeSettingsSection.value]
-    .map((key) => settingsByKey.value.get(key))
-    .filter((item): item is SystemSettingItem => Boolean(item))
-})
-
-const activeSectionTitle = computed(() =>
-  t(`system.globalSettings.sections.${activeSettingsSection.value}.title`),
-)
-const activeSectionDescription = computed(() =>
-  t(`system.globalSettings.sections.${activeSettingsSection.value}.description`),
-)
-
-const overriddenCount = computed(() => settings.value.filter(hasOverride).length)
-const restartRequiredCount = computed(() => settings.value.filter((item) => item.requires_restart).length)
-
-function sectionTabLabel(section: SettingsSection): string {
-  const count = section === 'other'
-    ? unknownSettings.value.length
-    : SETTINGS_SECTION_KEYS[section].filter((key) => settingsByKey.value.has(key)).length + (section === 'access' ? 2 : 0)
-  return t(`system.globalSettings.sections.${section}.tab`, { count })
-}
-
-function markSettingSaved(item: SystemSettingItem) {
-  savedKey.value = item.key
-  saveAnnouncement.value = t('system.globalSettings.saveAnnouncement', {
-    label: keyLabel(item.key),
-  })
-  if (savedKeyTimer) clearTimeout(savedKeyTimer)
-  savedKeyTimer = setTimeout(() => {
-    if (savedKey.value === item.key) savedKey.value = null
-    savedKeyTimer = null
-  }, 2000)
-}
 
 // Admin management state. We keep two parallel structures:
 //   - adminEmails: the v-model bound to the t-tag-input (excludes
@@ -879,73 +627,6 @@ function markSettingSaved(item: SystemSettingItem) {
 const adminEmails = ref<string[]>([])
 const adminEmailToId = ref<Record<string, string>>({})
 const adminBusy = ref(false)
-
-const passwordResetVisible = ref(false)
-const passwordResetSubmitting = ref(false)
-const passwordResetFormRef = ref<FormInstanceFunctions>()
-const passwordResetForm = reactive({
-  email: '',
-  newPassword: '',
-  confirmPassword: '',
-})
-const passwordResetRules: Record<string, FormRule[]> = {
-  email: [
-    { required: true, message: t('system.globalSettings.passwordReset.validation.emailRequired'), trigger: 'blur' },
-    { email: true, message: t('system.globalSettings.passwordReset.validation.emailInvalid'), trigger: 'blur' },
-  ],
-  newPassword: [
-    { required: true, message: t('system.globalSettings.passwordReset.validation.passwordRequired'), trigger: 'blur' },
-    { min: 8, message: t('system.globalSettings.passwordReset.validation.passwordLength'), trigger: 'blur' },
-    { max: 32, message: t('system.globalSettings.passwordReset.validation.passwordLength'), trigger: 'blur' },
-    { pattern: /[a-zA-Z]/, message: t('system.globalSettings.passwordReset.validation.passwordLetter'), trigger: 'blur' },
-    { pattern: /\d/, message: t('system.globalSettings.passwordReset.validation.passwordNumber'), trigger: 'blur' },
-  ],
-  confirmPassword: [
-    { required: true, message: t('system.globalSettings.passwordReset.validation.confirmRequired'), trigger: 'blur' },
-    {
-      validator: (value: string) => value === passwordResetForm.newPassword,
-      message: t('system.globalSettings.passwordReset.validation.passwordMismatch'),
-      trigger: 'blur',
-    },
-  ],
-}
-
-function resetPasswordResetForm() {
-  passwordResetForm.email = ''
-  passwordResetForm.newPassword = ''
-  passwordResetForm.confirmPassword = ''
-  passwordResetFormRef.value?.clearValidate?.()
-}
-
-async function openPasswordResetDialog() {
-  resetPasswordResetForm()
-  passwordResetVisible.value = true
-  await nextTick()
-  passwordResetFormRef.value?.clearValidate?.()
-}
-
-async function submitPasswordReset() {
-  if (passwordResetSubmitting.value) return
-  const valid = await passwordResetFormRef.value?.validate?.()
-  if (valid !== true) return
-
-  passwordResetSubmitting.value = true
-  try {
-    await resetUserPassword({
-      email: passwordResetForm.email.trim(),
-      new_password: passwordResetForm.newPassword,
-    })
-    saveAnnouncement.value = t('system.globalSettings.passwordReset.success')
-    MessagePlugin.success(t('system.globalSettings.passwordReset.success'))
-    passwordResetVisible.value = false
-  } catch (err: any) {
-    const msg = err?.message || t('system.globalSettings.passwordReset.failed')
-    saveAnnouncement.value = msg
-    MessagePlugin.error(msg)
-  } finally {
-    passwordResetSubmitting.value = false
-  }
-}
 
 // Guards ssrf.whitelist while an async confirm roundtrip is in flight.
 const listConfirmBusyKey = ref<string | null>(null)
@@ -1077,11 +758,6 @@ function placeholderFor(item: SystemSettingItem): string {
   if (v === null || v === undefined) return ''
   if (Array.isArray(v)) return v.join(', ')
   return String(v)
-}
-
-function minimumFor(item: SystemSettingItem): number {
-  if (item.key.startsWith('asynq.') && item.key.endsWith('_concurrency')) return 1
-  return 0
 }
 
 async function loadSettings() {
@@ -1261,7 +937,6 @@ function bulkActionConfirmBody(item: SystemSettingItem): string {
 
 async function runBulkAction(item: SystemSettingItem) {
   if (!hasBulkAction(item)) return
-  savedKey.value = null
   savingKey.value = item.key
   try {
     const result = await applyDefaultStorageQuotaToAllTenants()
@@ -1271,10 +946,8 @@ async function runBulkAction(item: SystemSettingItem) {
         gb: result.quota_gb,
       }),
     )
-    markSettingSaved(item)
   } catch (err: any) {
     const msg = err?.message || t('system.globalSettings.bulkApply.failed')
-    saveAnnouncement.value = msg
     MessagePlugin.error(msg)
   } finally {
     savingKey.value = null
@@ -1288,16 +961,13 @@ async function runBulkAction(item: SystemSettingItem) {
 // settings array and re-running it keeps the modified-by enrichment
 // consistent for every row in the table.
 async function resetSetting(item: SystemSettingItem) {
-  savedKey.value = null
   savingKey.value = item.key
   try {
     await resetSystemSetting(item.key)
     await loadSettings()
-    markSettingSaved(item)
     MessagePlugin.success(t('system.globalSettings.reset.success'))
   } catch (err: any) {
     const msg = err?.message || t('system.globalSettings.reset.failed')
-    saveAnnouncement.value = msg
     MessagePlugin.error(msg)
   } finally {
     savingKey.value = null
@@ -1306,7 +976,6 @@ async function resetSetting(item: SystemSettingItem) {
 
 async function persistSetting(item: SystemSettingItem) {
   const newValue = editValues[item.key]
-  savedKey.value = null
   savingKey.value = item.key
   try {
     const updated = await updateSystemSetting(item.key, newValue)
@@ -1319,11 +988,9 @@ async function persistSetting(item: SystemSettingItem) {
     editValues[item.key] = Array.isArray(updated.value)
       ? [...(updated.value as unknown[])]
       : updated.value
-    markSettingSaved(updated)
     MessagePlugin.success(t('system.globalSettings.messages.saveSuccess'))
   } catch (err: any) {
     const msg = err?.message || t('system.globalSettings.messages.saveFailed')
-    saveAnnouncement.value = msg
     MessagePlugin.error(msg)
     // Roll the input back to the canonical value on failure. Without
     // this an invalid edit (e.g. SSRF whitelist with a malformed CIDR
@@ -1447,12 +1114,10 @@ async function onAdminsChange(next: string[]) {
     }
     await loadAdmins()
     if (applied > 0) {
-      saveAnnouncement.value = t('system.globalSettings.admins.saveSuccess')
       MessagePlugin.success(t('system.globalSettings.admins.saveSuccess'))
     }
   } catch (err: any) {
     const msg = err?.message || t('system.globalSettings.admins.saveFailed')
-    saveAnnouncement.value = msg
     MessagePlugin.error(msg)
     await loadAdmins()
   } finally {
@@ -1551,13 +1216,7 @@ function auditActionTheme(
       return 'success'
     case 'system.admin_revoked':
     case 'system.setting_changed':
-    case 'system.queue_task_retried':
-    case 'system.queue_task_run_now':
       return 'warning'
-    case 'system.user_password_reset':
-    case 'system.queue_task_deleted':
-    case 'system.queue_task_cancelled':
-      return 'danger'
     case 'rbac.access_denied':
       return 'danger'
     default:
@@ -1624,26 +1283,12 @@ function auditTargetKey(row: AuditLog): string {
     if (details && typeof details.key === 'string' && details.key) return details.key
     return row.target_id || row.target_type || ''
   }
-  if (
-    row.action === 'system.admin_promoted'
-    || row.action === 'system.admin_revoked'
-    || row.action === 'system.user_password_reset'
-  ) {
+  if (row.action === 'system.admin_promoted' || row.action === 'system.admin_revoked') {
     if (!details) return row.target_user_id ? row.target_user_id.slice(0, 8) : ''
     const name = typeof details.target_username === 'string' ? details.target_username : ''
     const mail = typeof details.target_email === 'string' ? details.target_email : ''
     if (name && mail) return `${name} (${mail})`
     return name || mail || (row.target_user_id ? row.target_user_id.slice(0, 8) : '')
-  }
-  if (
-    row.action === 'system.queue_task_retried'
-    || row.action === 'system.queue_task_run_now'
-    || row.action === 'system.queue_task_cancelled'
-    || row.action === 'system.queue_task_deleted'
-  ) {
-    const queue = details && typeof details.queue === 'string' ? details.queue : ''
-    const taskID = details && typeof details.task_id === 'string' ? details.task_id : row.target_id
-    return queue && taskID ? `${queue}:${taskID}` : taskID || queue
   }
   if (row.target_user_id) return row.target_user_id.slice(0, 8)
   if (row.target_id) {
@@ -1831,10 +1476,7 @@ watch(
   { flush: 'post' },
 )
 
-onUnmounted(() => {
-  detachAuditInfiniteScroll()
-  if (savedKeyTimer) clearTimeout(savedKeyTimer)
-})
+onUnmounted(() => detachAuditInfiniteScroll())
 </script>
 
 <style lang="less" scoped>
@@ -2182,182 +1824,35 @@ onUnmounted(() => {
   }
 }
 
-.settings-overview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-  min-height: 24px;
+.priority-hint {
+  margin-bottom: 24px;
+  padding: 14px 16px;
+  border-radius: 6px;
+  background: var(--td-bg-color-container-hover);
+  border-left: 3px solid var(--td-brand-color);
 }
 
-.auto-save-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--td-text-color-secondary);
-
-  .t-icon {
-    color: var(--td-success-color);
-  }
-}
-
-.settings-overview-tags {
+.priority-hint-header {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-bottom: 6px;
 }
 
-.config-source-details {
-  margin-bottom: 18px;
-  border: 1px solid var(--td-component-stroke);
-  border-radius: 6px;
-  background: var(--td-bg-color-container);
-
-  summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 38px;
-    padding: 0 12px;
-    cursor: pointer;
-    color: var(--td-text-color-secondary);
-    font-size: 13px;
-    list-style: none;
-
-    &::-webkit-details-marker {
-      display: none;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--td-brand-color-focus);
-      outline-offset: 2px;
-    }
-  }
-
-  &[open] {
-    background: var(--td-bg-color-secondarycontainer);
-
-    .config-source-chevron {
-      transform: rotate(180deg);
-    }
-  }
+.priority-hint-icon {
+  color: var(--td-brand-color);
+  font-size: 16px;
 }
 
-.config-source-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.priority-hint-title {
+  font-size: 14px;
   font-weight: 500;
-
-  .t-icon {
-    color: var(--td-brand-color);
-  }
-}
-
-.config-source-chevron {
-  flex-shrink: 0;
-  transition: transform 0.2s ease;
-}
-
-.settings-section-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  margin: 0 0 18px;
-  background: var(--td-bg-color-container);
-  box-shadow: 0 1px 0 var(--td-component-stroke);
-
-  &:deep(.t-tabs__nav-item) {
-    font-weight: 500;
-  }
-}
-
-.settings-section-panel {
-  min-width: 0;
-}
-
-.settings-section-intro {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 0 12px;
-  border-bottom: 1px solid var(--td-component-stroke);
-
-  h3 {
-    margin: 0 0 4px;
-    font-size: 16px;
-    line-height: 1.4;
-    color: var(--td-text-color-primary);
-  }
-
-  p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--td-text-color-secondary);
-  }
-}
-
-.runtime-table-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  gap: 24px;
-  padding: 10px 16px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--td-text-color-secondary);
-  background: var(--td-bg-color-secondarycontainer);
-  border: 1px solid var(--td-component-stroke);
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
-
-  span:last-child {
-    text-align: right;
-  }
-}
-
-.settings-group--runtime {
-  border: 1px solid var(--td-component-stroke);
-  border-radius: 0 0 8px 8px;
-  overflow: hidden;
-
-  .setting-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
-    gap: 24px;
-    padding: 14px 16px;
-  }
-
-  .setting-info {
-    max-width: none;
-    padding-right: 0;
-  }
-
-  .setting-label {
-    font-size: 14px;
-  }
-
-  .desc {
-    max-width: 620px;
-    font-size: 12px;
-  }
-
-  .setting-control {
-    min-width: 0;
-  }
-
-  .setting-input {
-    width: 210px;
-  }
+  color: var(--td-text-color-primary);
 }
 
 .priority-hint-list {
-  margin: 0;
-  padding: 0 36px 12px 34px;
+  margin: 4px 0 0;
+  padding-left: 22px;
   font-size: 13px;
   line-height: 1.65;
   color: var(--td-text-color-primary);
@@ -2366,32 +1861,6 @@ onUnmounted(() => {
   li + li {
     margin-top: 4px;
   }
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-.setting-save-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  min-width: 52px;
-  font-size: 12px;
-  color: var(--td-text-color-secondary);
-}
-
-.setting-save-state--success {
-  color: var(--td-success-color);
 }
 
 .setting-reset-btn {
@@ -2518,65 +1987,10 @@ onUnmounted(() => {
   width: 320px;
 }
 
-.password-reset-trigger {
-  min-width: 112px;
-  height: 32px;
-  padding: 0 12px;
-  color: var(--td-error-color);
-  background: var(--td-error-color-light);
-  border: 1px solid transparent;
-  border-radius: 6px;
-
-  &:hover {
-    color: var(--td-error-color-hover);
-    background: var(--td-error-color-light-hover);
-    border-color: var(--td-error-color-focus);
-  }
-
-  &:active {
-    color: var(--td-error-color-active);
-    background: var(--td-error-color-focus);
-  }
-}
-
-.password-reset-warning {
-  margin-bottom: 20px;
-}
-
 @media (max-width: 860px) {
-  .settings-overview,
-  .settings-section-intro {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .runtime-table-header {
-    display: none;
-  }
-
-  .settings-group--runtime {
-    border-radius: 8px;
-
-    .setting-row {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .setting-input {
-      width: 100%;
-    }
-  }
-
   .setting-row {
     flex-direction: column;
     gap: 12px;
-  }
-
-  .setting-info {
-    width: 100%;
-    max-width: none;
-    padding-right: 0;
   }
 
   .setting-control {
@@ -2607,97 +2021,6 @@ onUnmounted(() => {
 </style>
 
 <style lang="less">
-/* The dialog is teleported to body, so its visual shell cannot be
-   styled from the scoped block above. Keep this class specific to the
-   password-reset flow instead of changing every TDesign dialog. */
-.password-reset-dialog {
-  padding: 0;
-  overflow: hidden;
-  border-color: var(--td-component-stroke);
-  border-radius: 12px;
-  box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.12),
-    0 2px 8px rgba(15, 23, 42, 0.08);
-
-  .t-dialog__header {
-    min-height: 64px;
-    padding: 0 24px;
-    font-size: 18px;
-    line-height: 26px;
-    border-bottom: 1px solid var(--td-component-stroke);
-  }
-
-  .t-dialog__close {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    justify-content: center;
-    border-radius: 6px;
-  }
-
-  .t-dialog__body {
-    padding: 20px 24px 4px;
-  }
-
-  .password-reset-warning {
-    padding: 12px 14px;
-    border-radius: 8px;
-
-    .t-alert__content {
-      font-size: 13px;
-      line-height: 20px;
-    }
-  }
-
-  .password-reset-form {
-    .t-form__item {
-      margin-bottom: 16px;
-    }
-
-    .t-form__label--top {
-      min-height: 28px;
-      padding: 0;
-      font-size: 14px;
-      line-height: 22px;
-    }
-
-    .t-input {
-      border-radius: 6px;
-    }
-  }
-
-  .t-dialog__footer {
-    box-sizing: border-box;
-    padding: 16px 24px 20px;
-    border-top: 1px solid var(--td-component-stroke);
-
-    .t-button {
-      min-width: 88px;
-      border-radius: 6px;
-    }
-  }
-}
-
-@media (max-width: 480px) {
-  .password-reset-dialog {
-    width: calc(100vw - 24px) !important;
-
-    .t-dialog__header {
-      min-height: 56px;
-      padding: 0 20px;
-      font-size: 17px;
-    }
-
-    .t-dialog__body {
-      padding: 16px 20px 4px;
-    }
-
-    .t-dialog__footer {
-      padding: 14px 20px 18px;
-    }
-  }
-}
-
 /* t-drawer teleports its content-wrapper to body, so the height-chain
    needed for the internal scroll area must be declared globally. Same
    pattern as `.tenant-members-audit-drawer` in TenantMembers.vue. */

@@ -54,9 +54,6 @@ func (h *DataSourceHandler) getOwnedKnowledgeBase(
 	if kb.TenantID != tenantID {
 		return nil, http.StatusForbidden, "access denied"
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbID); err != nil {
-		return nil, http.StatusForbidden, err.Error()
-	}
 
 	return kb, http.StatusOK, ""
 }
@@ -94,7 +91,7 @@ func (h *DataSourceHandler) CreateDataSource(c *gin.Context) {
 	// Extract tenant ID from context (set by auth middleware)
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	if tenantID == 0 {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: tenant context missing"})
 		return
 	}
 
@@ -164,7 +161,7 @@ func (h *DataSourceHandler) ListDataSources(c *gin.Context) {
 	// Extract tenant ID from context
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	if tenantID == 0 {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: tenant context missing"})
 		return
 	}
 
@@ -173,6 +170,7 @@ func (h *DataSourceHandler) ListDataSources(c *gin.Context) {
 		c.JSON(status, gin.H{"error": msg})
 		return
 	}
+
 	dataSources, err := h.service.ListDataSources(ctx, kbID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list data sources"})
@@ -294,7 +292,7 @@ func (h *DataSourceHandler) ValidateConnection(c *gin.Context) {
 
 // ValidateCredentials godoc
 // @Summary Test connection with raw credentials (no persistence)
-// @Description Validate connectivity to an external data source using type + credentials
+// @Description Validate connectivity to an external data source using type + credentials/settings
 //
 //	without creating or updating any database records.
 //	Used by the frontend "Test Connection" button during data source creation.
@@ -317,13 +315,14 @@ func (h *DataSourceHandler) ValidateCredentials(c *gin.Context) {
 	var req struct {
 		Type        string                 `json:"type" binding:"required"`
 		Credentials map[string]interface{} `json:"credentials" binding:"required"`
+		Settings    map[string]interface{} `json:"settings"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request: type and credentials are required"})
 		return
 	}
 
-	if err := h.service.ValidateCredentials(ctx, req.Type, req.Credentials); err != nil {
+	if err := h.service.ValidateCredentials(ctx, req.Type, req.Credentials, req.Settings); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

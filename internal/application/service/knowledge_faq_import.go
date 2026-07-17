@@ -196,9 +196,8 @@ func (s *knowledgeService) UpsertFAQEntries(ctx context.Context,
 		types.TypeFAQImport,
 		payloadBytes,
 		asynq.TaskID(asynqTaskID),
-		asynq.Queue(types.QueueMaintenance),
+		asynq.Queue("default"),
 		asynq.MaxRetry(maxRetry),
-		asynq.Timeout(2*time.Hour),
 	)
 	info, err := s.task.Enqueue(task)
 	if err != nil {
@@ -1060,10 +1059,6 @@ func (s *knowledgeService) executeFAQImport(ctx context.Context, taskID string, 
 	}
 
 	totalDuration := time.Since(totalStartTime)
-	var avgPerEntry time.Duration
-	if actualProcessed > 0 {
-		avgPerEntry = totalDuration / time.Duration(actualProcessed)
-	}
 	logger.Infof(
 		ctx,
 		"FAQ import task %s: all batches completed, processed: %d entries (skipped: %d) in %v, avg: %v per entry",
@@ -1071,7 +1066,7 @@ func (s *knowledgeService) executeFAQImport(ctx context.Context, taskID string, 
 		actualProcessed,
 		skippedCount,
 		totalDuration,
-		avgPerEntry,
+		totalDuration/time.Duration(actualProcessed),
 	)
 
 	return nil
@@ -1422,12 +1417,8 @@ func (s *knowledgeService) indexFAQChunks(ctx context.Context,
 		return err
 	}
 	batchIndexDuration := time.Since(batchIndexStartTime)
-	var avgPerEntry time.Duration
-	if len(indexInfo) > 0 {
-		avgPerEntry = batchIndexDuration / time.Duration(len(indexInfo))
-	}
 	logger.Debugf(ctx, "indexFAQChunks: batch indexed %d index info entries in %v (avg: %v per entry)",
-		len(indexInfo), batchIndexDuration, avgPerEntry)
+		len(indexInfo), batchIndexDuration, batchIndexDuration/time.Duration(len(indexInfo)))
 
 	if adjustStorage && size > 0 {
 		adjustStartTime := time.Now()
@@ -1899,7 +1890,7 @@ func (s *knowledgeService) UpdateLastFAQImportResultDisplayStatus(ctx context.Co
 		return werrors.NewBadRequestError("invalid display status, must be 'open' or 'close'")
 	}
 
-	// 获取当前空间ID
+	// 获取当前租户ID
 	tenantID := ctx.Value(types.TenantIDContextKey).(uint64)
 
 	// 查找FAQ类型的knowledge

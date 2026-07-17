@@ -2,7 +2,7 @@ export const domPurifyForbidTags = ['script', 'style', 'object', 'embed', 'form'
 export const domPurifyForbidAttr = ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'] as const;
 
 export const domPurifyAllowedUriRegexp =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|cid|xmpp|blob):|(?:resource|storage|local|minio|cos|tos|s3|oss|ks3|obs):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|cid|xmpp|blob):|(?:local|minio|cos|tos|s3|oss|ks3|obs):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 /** Shared DOMPurify security options (FORBID_*, URI scheme, DOM flags). */
 export const domPurifySecurityOptions = {
@@ -20,45 +20,27 @@ export const domPurifySecurityOptions = {
 
 /** Shared DOMPurify hooks: strip scripts/event attrs; noopener links; alt on images. */
 export const domPurifySecurityHooks = {
-  beforeSanitizeElements: (currentNode: Node) => {
-    if (!('tagName' in currentNode) || !('hasAttribute' in currentNode)) return;
-    const element = currentNode as Element;
-    if (element.tagName === 'SCRIPT') {
-      element.remove();
-      return;
+  beforeSanitizeElements: (currentNode: Element) => {
+    if (currentNode.tagName === 'SCRIPT') {
+      currentNode.remove();
+      return null;
     }
     domPurifyForbidAttr.forEach((attr) => {
-      if (element.hasAttribute(attr)) {
-        element.removeAttribute(attr);
+      if (currentNode.hasAttribute(attr)) {
+        currentNode.removeAttribute(attr);
       }
     });
   },
-  afterSanitizeElements: (currentNode: Node) => {
-    if (!('tagName' in currentNode) || !('getAttribute' in currentNode)) return;
-    const element = currentNode as Element;
-    if (element.tagName === 'A') {
-      const href = element.getAttribute('href');
+  afterSanitizeElements: (currentNode: Element) => {
+    if (currentNode.tagName === 'A') {
+      const href = currentNode.getAttribute('href');
       if (href && href.startsWith('http')) {
-        element.setAttribute('rel', 'noopener noreferrer');
-        element.setAttribute('target', '_blank');
+        currentNode.setAttribute('rel', 'noopener noreferrer');
+        currentNode.setAttribute('target', '_blank');
       }
     }
-    if (element.tagName === 'IMG' && !element.getAttribute('alt')) {
-      element.setAttribute('alt', '');
-    }
-  },
-};
-
-/** Chat markdown links must never replace the conversation page. */
-export const markdownDomPurifySecurityHooks = {
-  ...domPurifySecurityHooks,
-  afterSanitizeElements: (currentNode: Node) => {
-    domPurifySecurityHooks.afterSanitizeElements(currentNode);
-    if (!('tagName' in currentNode) || !('getAttribute' in currentNode)) return;
-    const element = currentNode as Element;
-    if (element.tagName === 'A' && element.getAttribute('href')) {
-      element.setAttribute('rel', 'noopener noreferrer');
-      element.setAttribute('target', '_blank');
+    if (currentNode.tagName === 'IMG' && !currentNode.getAttribute('alt')) {
+      currentNode.setAttribute('alt', '');
     }
   },
 };
@@ -97,4 +79,5 @@ export const markdownDomPurifyConfig = {
   ],
   USE_PROFILES: { html: true, svg: true, mathMl: true },
   ...domPurifySecurityOptions,
+  HOOKS: domPurifySecurityHooks,
 };

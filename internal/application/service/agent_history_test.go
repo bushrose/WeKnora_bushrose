@@ -11,9 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestBuildUserHistoryMessage_IgnoresLegacyRenderedContent verifies that old
-// prompt/context snapshots never re-enter the current model context.
-func TestBuildUserHistoryMessage_IgnoresLegacyRenderedContent(t *testing.T) {
+// TestBuildUserHistoryMessage_PrefersRenderedContent verifies the user side of
+// history rebuild: RenderedContent (the RAG-augmented version) wins over the
+// raw Content, and image captions are appended only when there's no rendered
+// override (the rendered version already carries any retrieval context that
+// would have included the caption upstream).
+func TestBuildUserHistoryMessage_PrefersRenderedContent(t *testing.T) {
 	msg := &types.Message{
 		Role:            "user",
 		Content:         "what about the chart?",
@@ -24,8 +27,7 @@ func TestBuildUserHistoryMessage_IgnoresLegacyRenderedContent(t *testing.T) {
 	}
 	got := buildUserHistoryMessage(msg)
 	assert.Equal(t, "user", got.Role)
-	assert.Equal(t, "what about the chart?\n\n[用户上传图片内容]\na bar chart", got.Content)
-	assert.NotContains(t, got.Content, "[augmented]")
+	assert.Equal(t, "what about the chart? [augmented]", got.Content)
 }
 
 func TestBuildUserHistoryMessage_FallsBackToContentWithCaptions(t *testing.T) {
@@ -67,10 +69,10 @@ func TestBuildUserHistoryMessage_AppendsAttachmentsWhenNoRenderedContent(t *test
 	assert.Contains(t, got.Content, "hello world")
 }
 
-// TestBuildUserHistoryMessage_RenderedContentRebuildsAttachment verifies that
-// canonical attachment data is retained while the legacy rendered snapshot is
-// discarded.
-func TestBuildUserHistoryMessage_RenderedContentRebuildsAttachment(t *testing.T) {
+// TestBuildUserHistoryMessage_RenderedContentSkipsAttachmentReplay ensures the
+// KnowledgeQA path (where RenderedContent already includes the attachment
+// prompt persisted by the pipeline) does not double-inject attachments.
+func TestBuildUserHistoryMessage_RenderedContentSkipsAttachmentReplay(t *testing.T) {
 	msg := &types.Message{
 		Role:            "user",
 		Content:         "summarize this",
@@ -80,9 +82,8 @@ func TestBuildUserHistoryMessage_RenderedContentRebuildsAttachment(t *testing.T)
 		},
 	}
 	got := buildUserHistoryMessage(msg)
-	assert.Contains(t, got.Content, "summarize this")
-	assert.NotContains(t, got.Content, "[with retrieval context already included]")
-	assert.Contains(t, got.Content, "<attachment")
+	assert.Equal(t, "summarize this [with retrieval context already included]", got.Content)
+	assert.NotContains(t, got.Content, "<attachment")
 }
 
 // TestBuildAssistantHistoryMessages_NaturalFinishEmitsSingleAnswer covers the

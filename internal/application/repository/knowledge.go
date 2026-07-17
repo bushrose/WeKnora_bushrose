@@ -105,13 +105,8 @@ func applyKnowledgeListFilter(query *gorm.DB, filter types.KnowledgeListFilter) 
 		)
 	}
 	if filter.Keyword != "" {
-		// Case-insensitive (LOWER … LIKE LOWER) so keyword search matches
-		// regardless of the stored casing — consistent with the sibling
-		// LOWER() filters in this file and with the client-side `search kb`
-		// / `search sessions` filters. Plain LIKE is case-sensitive in
-		// Postgres, which surprised callers searching with lowercase.
-		escaped := strings.ToLower(escapeLikeKeyword(filter.Keyword))
-		query = query.Where("(LOWER(file_name) LIKE ? OR LOWER(title) LIKE ?)", "%"+escaped+"%", "%"+escaped+"%")
+		escaped := escapeLikeKeyword(filter.Keyword)
+		query = query.Where("(file_name LIKE ? OR title LIKE ?)", "%"+escaped+"%", "%"+escaped+"%")
 	}
 	// FileType and Source share the same special-case routing onto `type` for
 	// the "manual" / "url" values, so callers can pick either control.
@@ -535,10 +530,10 @@ func (r *knowledgeRepository) SearchKnowledge(
 		Where("knowledge_bases.type = ?", types.KnowledgeBaseTypeDocument).
 		Where("knowledges.deleted_at IS NULL")
 
-	// If keyword is provided, filter by file_name or title (case-insensitive).
+	// If keyword is provided, filter by file_name or title
 	if keyword != "" {
-		escaped := strings.ToLower(escapeLikeKeyword(keyword))
-		query = query.Where("(LOWER(knowledges.file_name) LIKE ? OR LOWER(knowledges.title) LIKE ?)", "%"+escaped+"%", "%"+escaped+"%")
+		escaped := escapeLikeKeyword(keyword)
+		query = query.Where("(knowledges.file_name LIKE ? OR knowledges.title LIKE ?)", "%"+escaped+"%", "%"+escaped+"%")
 	}
 
 	// If fileTypes is provided, filter by file extension or type
@@ -629,9 +624,9 @@ func (r *knowledgeRepository) SearchKnowledgeInScopes(
 	keyword string,
 	offset, limit int,
 	fileTypes []string,
-) ([]*types.Knowledge, bool, int64, error) {
+) ([]*types.Knowledge, bool, error) {
 	if len(scopes) == 0 {
-		return nil, false, 0, nil
+		return nil, false, nil
 	}
 
 	type KnowledgeWithKBName struct {
@@ -656,8 +651,8 @@ func (r *knowledgeRepository) SearchKnowledgeInScopes(
 		Where("knowledges.deleted_at IS NULL")
 
 	if keyword != "" {
-		escaped := strings.ToLower(escapeLikeKeyword(keyword))
-		query = query.Where("(LOWER(knowledges.file_name) LIKE ? OR LOWER(knowledges.title) LIKE ?)", "%"+escaped+"%", "%"+escaped+"%")
+		escaped := escapeLikeKeyword(keyword)
+		query = query.Where("(knowledges.file_name LIKE ? OR knowledges.title LIKE ?)", "%"+escaped+"%", "%"+escaped+"%")
 	}
 
 	if len(fileTypes) > 0 {
@@ -714,18 +709,13 @@ func (r *knowledgeRepository) SearchKnowledgeInScopes(
 		}
 	}
 
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		return nil, false, 0, err
-	}
-
 	var results []KnowledgeWithKBName
 	err := query.Order("knowledges.created_at DESC").
 		Offset(offset).
 		Limit(limit + 1).
 		Scan(&results).Error
 	if err != nil {
-		return nil, false, 0, err
+		return nil, false, err
 	}
 
 	hasMore := len(results) > limit
@@ -739,7 +729,7 @@ func (r *knowledgeRepository) SearchKnowledgeInScopes(
 		k.KnowledgeBaseName = r.KnowledgeBaseName
 		knowledges[i] = &k
 	}
-	return knowledges, hasMore, total, nil
+	return knowledges, hasMore, nil
 }
 
 // ListIDsByTagIDs returns all knowledge IDs that have any of the specified tag IDs (OR semantics)

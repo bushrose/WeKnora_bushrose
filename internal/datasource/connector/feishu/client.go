@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Tencent/WeKnora/internal/datasource"
 	"github.com/Tencent/WeKnora/internal/logger"
 )
 
@@ -56,7 +55,7 @@ func NewClient(config *Config) *Client {
 		baseURL:    config.GetBaseURL(),
 		appID:      config.AppID,
 		appSecret:  config.AppSecret,
-		httpClient: datasource.NewConnectorHTTPClient(30 * time.Second),
+		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 }
 

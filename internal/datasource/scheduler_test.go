@@ -146,19 +146,11 @@ func (r *fakeSyncLogRepo) HasRunningSync(_ context.Context, dsID string) (bool, 
 
 // fakeTaskEnqueuer counts how many tasks are enqueued.
 type fakeTaskEnqueuer struct {
-	count     atomic.Int64
-	lastQueue atomic.Value
+	count atomic.Int64
 }
 
 func (e *fakeTaskEnqueuer) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asynq.TaskInfo, error) {
 	e.count.Add(1)
-	for _, opt := range opts {
-		if opt.Type() == asynq.QueueOpt {
-			if queue, ok := opt.Value().(string); ok {
-				e.lastQueue.Store(queue)
-			}
-		}
-	}
 	return &asynq.TaskInfo{ID: "task-fake"}, nil
 }
 
@@ -217,9 +209,6 @@ func TestScheduler_CronFires(t *testing.T) {
 
 	if enqueuer.count.Load() == 0 {
 		t.Error("expected at least 1 enqueue, got 0")
-	}
-	if queue, _ := enqueuer.lastQueue.Load().(string); queue != types.QueueSync {
-		t.Errorf("scheduled sync queue = %q, want %q", queue, types.QueueSync)
 	}
 }
 

@@ -28,13 +28,14 @@ export interface LoginResponse {
     id: number
     name: string
     description: string
+    api_key: string
     status: string
     business: string
     storage_quota: number
     storage_used: number
     created_at: string
     updated_at: string
-  } | null
+  }
   // active_tenant mirrors `tenant` for endpoints that distinguish home
   // tenant from current tenant (e.g. /auth/register-by-invite). Only
   // one of `tenant` / `active_tenant` is populated by any given endpoint.
@@ -42,14 +43,14 @@ export interface LoginResponse {
     id: number
     name: string
     description?: string
+    api_key?: string
     status?: string
     business?: string
     storage_quota?: number
     storage_used?: number
     created_at?: string
     updated_at?: string
-  } | null
-  memberships?: MembershipInfo[]
+  }
   token?: string
   refresh_token?: string
 }
@@ -87,6 +88,7 @@ export interface RegisterResponse {
     tenant: {
       id: string
       name: string
+      api_key: string
     }
   }
 }
@@ -138,11 +140,10 @@ export function userInfoFromApi(
   u: any,
   fallbackTenantId?: string | number | null,
 ): UserInfo {
-  const rawTenantId =
+  const tid =
     u?.tenant_id !== undefined && u?.tenant_id !== null && u.tenant_id !== ''
       ? u.tenant_id
       : fallbackTenantId ?? ''
-  const tid = Number(rawTenantId) > 0 ? rawTenantId : ''
   return {
     id: u?.id || '',
     username: u?.username || '',
@@ -157,11 +158,12 @@ export function userInfoFromApi(
   }
 }
 
-// 空间信息接口
+// 租户信息接口
 export interface TenantInfo {
   id: string
   name: string
   description?: string
+  api_key: string
   status?: string
   business?: string
   owner_id: string
@@ -288,7 +290,7 @@ export async function register(data: RegisterRequest): Promise<RegisterResponse>
 }
 
 /**
- * Lite 版自动初始化（创建默认用户/空间 + 签发令牌）
+ * Lite 版自动初始化（创建默认用户/租户 + 签发令牌）
  */
 export async function autoSetup(): Promise<LoginResponse> {
   try {
@@ -318,14 +320,10 @@ export interface MembershipInfo {
 /**
  * 获取当前用户信息
  */
-export interface AuthCapabilities {
-  can_create_tenant: boolean
-}
-
-export async function getCurrentUser(): Promise<{ success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[]; tenant_required?: boolean; capabilities?: AuthCapabilities }; message?: string }> {
+export async function getCurrentUser(): Promise<{ success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[] }; message?: string }> {
   try {
     const response = await get('/api/v1/auth/me')
-    return response as unknown as { success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[]; tenant_required?: boolean; capabilities?: AuthCapabilities }; message?: string }
+    return response as unknown as { success: boolean; data?: { user: UserInfo; tenant?: TenantInfo | null; memberships?: MembershipInfo[] }; message?: string }
   } catch (error: any) {
     return {
       success: false,
@@ -353,7 +351,7 @@ export async function updateMyPreferences(
 }
 
 /**
- * 获取当前空间信息
+ * 获取当前租户信息
  */
 export async function getCurrentTenant(): Promise<{ success: boolean; data?: TenantInfo; message?: string }> {
   try {

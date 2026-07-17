@@ -1,0 +1,140 @@
+{
+    "@platforms" : [ "android", "iPhone", "iPad" ],
+    "id" : "__UNI__BDA9397",
+    "name" : "WeKnora",
+    "version" : {
+        "name" : "0.1.0",
+        "code" : "100"
+    },
+    "description" : "WeKnora mobile knowledge assistant.",
+    "developer" : {
+        "name" : "",
+        "email" : "",
+        "url" : ""
+    },
+    "permissions" : {
+        "UniNView" : {
+            "description" : "UniNView原生渲染"
+        }
+    },
+    "plus" : {
+        "useragent" : {
+            "value" : "uni-app",
+            "concatenate" : true
+        },
+        "splashscreen" : {
+            "target" : "id:1",
+            "autoclose" : true,
+            "waiting" : true,
+            "delay" : 0
+        },
+        "popGesture" : "close",
+        "launchwebview" : {
+            "id" : "1",
+            "kernel" : "WKWebview"
+        },
+        "compatible" : {
+            "ignoreVersion" : true
+        },
+        "titleNView" : false,
+        "distribute" : {
+            "google" : {
+                "packagename" : "cn.bushrose.weknora",
+                "minSdkVersion" : "21",
+                "targetSdkVersion" : "35",
+                "enableOAID" : false,
+                "permissionExternalStorage" : {
+                    "request" : "none"
+                },
+                "permissionPhoneState" : {
+                    "request" : "none"
+                },
+                "permissions" : [
+                    "<uses-permission android:name=\"android.permission.INTERNET\"/>",
+                    "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>"
+                ]
+            },
+            "apple" : {
+                "bundleidentifier" : "cn.bushrose.weknora",
+                "dSYMs" : false
+            },
+            "plugins" : {
+                "audio" : {
+                    "mp3" : {
+                        "description" : "Android平台录音支持MP3格式文件"
+                    }
+                }
+            },
+            "ios" : {
+                "dSYMs" : false
+            }
+        },
+        "statusbar" : {
+            "immersed" : "supportedDevice",
+            "style" : "dark",
+            "background" : "#ffffff"
+        },
+        "allowsInlineMediaPlayback" : true,
+        "safearea" : {
+            "background" : "#ffffff",
+            "bottom" : {
+                "offset" : "auto"
+            }
+        },
+        "uni-app" : {
+            "control" : "uni-v3",
+            "vueVersion" : "3",
+            "compilerVersion" : "5.14",
+            "nvueCompiler" : "uni-app",
+            "renderer" : "auto",
+            "nvue" : {
+                "flex-direction" : "column"
+            },
+            "nvueLaunchMode" : "normal",
+            "webView" : {
+                "minUserAgentVersion" : "49.0"
+            }
+        },
+        "tabBar" : {
+            "position" : "bottom",
+            "color" : "#6b7280",
+            "selectedColor" : "#0f766e",
+            "borderStyle" : "rgba(0,0,0,0.4)",
+            "blurEffect" : "none",
+            "fontSize" : "10px",
+            "iconWidth" : "24px",
+            "spacing" : "3px",
+            "height" : "50px",
+            "list" : [
+                {
+                    "pagePath" : "pages/knowledge/index",
+                    "text" : "知识库"
+                },
+                {
+                    "pagePath" : "pages/sessions/index",
+                    "text" : "会话"
+                },
+                {
+                    "pagePath" : "pages/settings/index",
+                    "text" : "设置"
+                }
+            ],
+            "backgroundColor" : "#ffffff",
+            "selectedIndex" : 0,
+            "shown" : true
+        }
+    },
+    "app-harmony" : {
+        "useragent" : {
+            "value" : "uni-app",
+            "concatenate" : true
+        },
+        "safearea" : {
+            "background" : "#ffffff",
+            "bottom" : {
+                "offset" : "auto"
+            }
+        }
+    },
+    "launch_path" : "__uniappview.html"
+}

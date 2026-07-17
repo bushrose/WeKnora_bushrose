@@ -65,16 +65,13 @@ func NewZhipuReranker(config *RerankerConfig) (*ZhipuReranker, error) {
 	if url := config.BaseURL; url != "" {
 		baseURL = url
 	}
-	if err := validateRerankBaseURL(baseURL); err != nil {
-		return nil, err
-	}
 
 	return &ZhipuReranker{
 		modelName: config.ModelName,
 		modelID:   config.ModelID,
 		apiKey:    apiKey,
 		baseURL:   baseURL,
-		client:    newRerankHTTPClient(0),
+		client:    &http.Client{},
 	}, nil
 }
 

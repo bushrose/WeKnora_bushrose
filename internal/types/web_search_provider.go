@@ -22,17 +22,16 @@ const (
 	WebSearchProviderTypeOllama     WebSearchProviderType = "ollama"
 	WebSearchProviderTypeBaidu      WebSearchProviderType = "baidu"
 	WebSearchProviderTypeSearxng    WebSearchProviderType = "searxng"
-	WebSearchProviderTypeKeenable   WebSearchProviderType = "keenable"
 )
 
-// WebSearchProviderEntity represents a configured web search provider instance for a workspace.
+// WebSearchProviderEntity represents a configured web search provider instance for a tenant.
 // This is a CRUD entity stored in the database, similar to the Model entity.
-// Each workspace can create multiple provider configurations (e.g., "Production Bing", "Test Google").
+// Each tenant can create multiple provider configurations (e.g., "Production Bing", "Test Google").
 // Agents reference these by ID.
 type WebSearchProviderEntity struct {
 	// Unique identifier (UUID, auto-generated)
 	ID string `yaml:"id" json:"id" gorm:"type:varchar(36);primaryKey"`
-	// Workspace ID for scoping
+	// Tenant ID for scoping
 	TenantID uint64 `yaml:"tenant_id" json:"tenant_id"`
 	// User-friendly name, e.g., "Production Bing Search"
 	Name string `yaml:"name" json:"name" gorm:"type:varchar(255);not null"`
@@ -42,7 +41,7 @@ type WebSearchProviderEntity struct {
 	Description string `yaml:"description" json:"description" gorm:"type:text"`
 	// Provider-specific parameters (API key, engine ID, etc.) stored as encrypted JSON
 	Parameters WebSearchProviderParameters `yaml:"parameters" json:"parameters" gorm:"type:json"`
-	// Whether this is the default provider for the workspace
+	// Whether this is the default provider for the tenant
 	IsDefault bool `yaml:"is_default" json:"is_default" gorm:"default:false"`
 	// Timestamps
 	CreatedAt time.Time      `yaml:"created_at" json:"created_at"`
@@ -128,9 +127,6 @@ type WebSearchProviderTypeInfo struct {
 	Name string `json:"name"`
 	// Whether the provider requires an API key
 	RequiresAPIKey bool `json:"requires_api_key"`
-	// Whether the provider accepts an optional API key (keyless by default, but a
-	// key unlocks higher limits — e.g. Keenable). Mutually exclusive with RequiresAPIKey.
-	SupportsOptionalAPIKey bool `json:"supports_optional_api_key,omitempty"`
 	// Whether the provider requires an engine ID (e.g., Google CSE)
 	RequiresEngineID bool `json:"requires_engine_id"`
 	// Whether the provider requires a user-supplied base URL (e.g., self-hosted SearXNG instance)
@@ -201,15 +197,6 @@ func GetWebSearchProviderTypes() []WebSearchProviderTypeInfo {
 			RequiresAPIKey: true,
 			Description:    "Baidu AI Search (requires API key from Baidu Cloud)",
 			DocsURL:        "https://cloud.baidu.com/doc/AppBuilder/s/qlvEcai0p",
-		},
-		{
-			ID:                     "keenable",
-			Name:                   "Keenable",
-			RequiresAPIKey:         false,
-			SupportsOptionalAPIKey: true,
-			SupportsProxy:          true,
-			Description:            "Keenable web search built for AI agents (keyless by default; an optional API key lifts the rate limit)",
-			DocsURL:                "https://keenable.ai/",
 		},
 	}
 }

@@ -20,7 +20,6 @@ import (
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
-	mcppkg "github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -77,13 +76,8 @@ func stripImageXMLTags(s string) string {
 	})
 }
 
-// storageSchemeRe matches both legacy provider:// URLs and canonical
-// storage://<backend-id>/provider:// URLs.
-var storageSchemeRe = regexp.MustCompile(
-	`\b(?:resource://[0-9A-Za-z_-]+|` +
-		`(?:storage://[0-9A-Za-z_-]+/)?` +
-		`(?:local|minio|s3|cos|tos|oss|obs|ks3)://[^\s)\]>"]+)`,
-)
+// storageSchemeRe matches provider:// URLs used by file storage backends.
+var storageSchemeRe = regexp.MustCompile(`\b(local|minio|s3|cos|tos|oss)://[^\s)\]>"]+`)
 
 // rewriteStorageURLs replaces all provider:// URLs in content with HTTP URLs
 // obtained from fileService.GetFileURL. URLs that are already HTTP or cannot
@@ -132,7 +126,7 @@ func rewriteStorageURLs(ctx context.Context, content string, resolver *imFileSer
 // incompleteURLSuffixRe matches a provider:// URL that reaches the end of the
 // string — it may continue in the next chunk.
 var incompleteURLSuffixRe = regexp.MustCompile(
-	`\b(?:resource|storage|local|minio|s3|cos|tos|oss|obs|ks3)://[^\s)\]>"]*$`,
+	`\b(?:local|minio|s3|cos|tos|oss)://[^\s)\]>"]*$`,
 )
 
 // findIncompleteStorageURL returns the byte offset of a potentially truncated
@@ -202,19 +196,18 @@ func holdbackCutoff(chunk string) int {
 }
 
 // formatIMOutboundAnswer strips thinking/tool blocks and applies IM content cleanup.
-func formatIMOutboundAnswer(ctx context.Context, raw string, tenant *types.Tenant, defaultFileSvc interfaces.FileService, storageResolvers ...interfaces.StorageBackendResolver) string {
-	return cleanIMContent(ctx, FormatIMDisplayContent(raw, StreamDisplayFinal), tenant, defaultFileSvc, storageResolvers...)
+func formatIMOutboundAnswer(ctx context.Context, raw string, tenant *types.Tenant, defaultFileSvc interfaces.FileService) string {
+	return cleanIMContent(ctx, FormatIMDisplayContent(raw, StreamDisplayFinal), tenant, defaultFileSvc)
 }
 
 // cleanIMContent applies all IM-specific content transformations:
 //  1. Collapse <image> XML blocks back to plain markdown
 //  2. Strip <kb/> and <web/> citation tags
 //  3. Rewrite provider:// URLs to HTTP URLs (scheme-aware per tenant config)
-func cleanIMContent(ctx context.Context, content string, tenant *types.Tenant, defaultFileSvc interfaces.FileService, storageResolvers ...interfaces.StorageBackendResolver) string {
+func cleanIMContent(ctx context.Context, content string, tenant *types.Tenant, defaultFileSvc interfaces.FileService) string {
 	content = stripImageXMLTags(content)
 	content = stripIMCitationTags(content)
-	resolver := newIMFileServiceResolver(tenant, defaultFileSvc, storageResolvers...)
-	resolver.ctx = ctx
+	resolver := newIMFileServiceResolver(tenant, defaultFileSvc)
 	content = rewriteStorageURLs(ctx, content, resolver)
 	return content
 }
@@ -231,31 +224,20 @@ func imLocalStorageBaseDir() string {
 // for the lifetime of one cleanIMContent / outbound message (avoids re-creating SDK clients
 // for every URL in a long answer).
 type imFileServiceResolver struct {
-	tenant          *types.Tenant
-	defaultSvc      interfaces.FileService
-	storageResolver interfaces.StorageBackendResolver
-	ctx             context.Context
-	cache           map[string]interfaces.FileService
+	tenant     *types.Tenant
+	defaultSvc interfaces.FileService
+	cache      map[string]interfaces.FileService
 }
 
-func newIMFileServiceResolver(tenant *types.Tenant, defaultSvc interfaces.FileService, storageResolvers ...interfaces.StorageBackendResolver) *imFileServiceResolver {
-	resolver := &imFileServiceResolver{
+func newIMFileServiceResolver(tenant *types.Tenant, defaultSvc interfaces.FileService) *imFileServiceResolver {
+	return &imFileServiceResolver{
 		tenant:     tenant,
 		defaultSvc: defaultSvc,
-		ctx:        context.Background(),
 		cache:      make(map[string]interfaces.FileService),
 	}
-	if len(storageResolvers) > 0 {
-		resolver.storageResolver = storageResolvers[0]
-	}
-	return resolver
 }
 
 func (r *imFileServiceResolver) resolve(filePath string) interfaces.FileService {
-	if _, ok := types.ParseResourcePath(filePath); ok {
-		return r.defaultSvc
-	}
-	backendID, _, _ := types.ParseStorageBackendPath(filePath)
 	provider := types.ParseProviderScheme(filePath)
 	if provider == "" {
 		if r.tenant != nil && r.tenant.StorageEngineConfig != nil {
@@ -265,21 +247,12 @@ func (r *imFileServiceResolver) resolve(filePath string) interfaces.FileService 
 			return nil
 		}
 	}
-	cacheKey := backendID + ":" + provider
-	if svc, ok := r.cache[cacheKey]; ok {
+	if svc, ok := r.cache[provider]; ok {
 		return svc
-	}
-	if r.storageResolver != nil && r.tenant != nil {
-		svc, _, err := r.storageResolver.ResolveFileService(r.ctx, r.tenant, backendID, provider, imLocalStorageBaseDir())
-		if err == nil {
-			r.cache[cacheKey] = svc
-			return svc
-		}
-		logger.Warnf(r.ctx, "[IM] resolve storage backend failed: backend_id=%s provider=%s err=%v", backendID, provider, err)
 	}
 	svc := buildIMFileServiceForProvider(r.tenant, provider, r.defaultSvc)
 	if svc != nil {
-		r.cache[cacheKey] = svc
+		r.cache[provider] = svc
 	}
 	return svc
 }
@@ -388,11 +361,6 @@ type Service struct {
 	// modelService is used to obtain the chat model for generating smart notification replies.
 	modelService interfaces.ModelService
 
-	// oauthManager builds MCP OAuth authorization URLs so IM users can authorize
-	// OAuth-enabled MCP services out-of-band (IM cannot resolve the in-conversation
-	// prompt). May be nil, in which case a generic console hint is shown instead.
-	oauthManager *mcppkg.OAuthManager
-
 	// streamManager writes/reads QA events for distributed stop detection,
 	// consistent with the web StopSession mechanism. May be nil in Lite mode
 	// (but NewStreamManager always returns at least a memory implementation).
@@ -400,8 +368,7 @@ type Service struct {
 
 	// defaultFileSvc is the process-wide storage backend (STORAGE_TYPE / env).
 	// Used when tenant StorageEngineConfig cannot build a service for the URL scheme.
-	defaultFileSvc  interfaces.FileService
-	storageResolver interfaces.StorageBackendResolver
+	defaultFileSvc interfaces.FileService
 
 	// cmdRegistry holds all registered slash-commands.
 	cmdRegistry *CommandRegistry
@@ -501,107 +468,11 @@ func formatQuotedContext(quote *QuotedMessage) string {
 // knowledge bases be merged and resolved correctly, since the shared-KB code
 // gates on a non-empty UserID. Viewer is the least privilege sufficient to
 // retrieve shared KBs.
-func withIMIdentity(ctx context.Context, tenantID uint64, channelID string, msg *IncomingMessage) context.Context {
+func withIMIdentity(ctx context.Context, tenantID uint64) context.Context {
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
 	ctx = context.WithValue(ctx, types.UserIDContextKey, fmt.Sprintf("system-%d", tenantID))
-	if msg != nil {
-		principalID := fmt.Sprintf("%d:%s:%s:%s", tenantID, channelID, msg.Platform, msg.UserID)
-		ctx = types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalIMUser, ID: principalID})
-	}
 	ctx = context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleViewer)
-	// IM bots have no live client that can complete an in-conversation MCP OAuth
-	// prompt, so mark the context non-interactive: the agent emits a one-shot
-	// authorization notice (surfaced in the reply) instead of blocking until the
-	// OAuth wait times out for every unauthorized service.
-	ctx = types.WithMCPOAuthNonInteractive(ctx)
 	return ctx
-}
-
-// imMCPAuthService identifies an OAuth-enabled MCP service that the IM user has
-// not authorized yet, collected during a turn so an authorization notice can be
-// appended to the reply.
-type imMCPAuthService struct {
-	ID   string
-	Name string
-}
-
-// mcpOAuthCallbackURL returns the absolute backend callback URL registered with
-// the authorization server, derived from APP_EXTERNAL_URL. Empty when unset.
-func mcpOAuthCallbackURL() string {
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("APP_EXTERNAL_URL")), "/")
-	if base == "" {
-		return ""
-	}
-	return base + "/api/v1/mcp-oauth/callback"
-}
-
-// buildIMMCPAuthNotice builds a user-facing authorization notice for the given
-// OAuth-enabled MCP services. When the OAuth manager and APP_EXTERNAL_URL are
-// available it generates a per-service authorization URL (StartAuthorization)
-// the user can open; otherwise it falls back to a console hint. Returns "" when
-// there is nothing to report. The user authorizes out-of-band, then re-sends
-// their message to use the service (IM cannot resolve the prompt inline).
-func (s *Service) buildIMMCPAuthNotice(ctx context.Context, services []imMCPAuthService) string {
-	// Deduplicate by service ID, preserving order.
-	seen := make(map[string]bool, len(services))
-	uniq := make([]imMCPAuthService, 0, len(services))
-	for _, svc := range services {
-		if svc.ID == "" || seen[svc.ID] {
-			continue
-		}
-		seen[svc.ID] = true
-		uniq = append(uniq, svc)
-	}
-	if len(uniq) == 0 {
-		return ""
-	}
-
-	tenantID, _ := types.TenantIDFromContext(ctx)
-	principal := types.MCPOAuthPrincipalFromContext(ctx)
-	redirectURI := mcpOAuthCallbackURL()
-	frontendRedirect := strings.TrimSpace(os.Getenv("APP_EXTERNAL_URL"))
-	if frontendRedirect == "" {
-		frontendRedirect = "/"
-	}
-
-	var lines []string
-	for _, svc := range uniq {
-		name := strings.TrimSpace(svc.Name)
-		if name == "" {
-			name = svc.ID
-		}
-		var authURL string
-		if s.oauthManager != nil && redirectURI != "" && tenantID != 0 && principal.Valid() {
-			url, err := s.oauthManager.StartAuthorizationForService(
-				ctx, tenantID, principal, svc.ID, redirectURI, frontendRedirect,
-			)
-			if err != nil {
-				logger.Warnf(ctx, "[IM] Failed to build MCP OAuth URL for service %s: %v", svc.ID, err)
-			} else {
-				authURL = url
-			}
-		}
-		if authURL != "" {
-			lines = append(lines, fmt.Sprintf("• %s：%s", name, authURL))
-		} else {
-			lines = append(lines, fmt.Sprintf("• %s（请在 WeKnora 管理后台完成 OAuth 授权）", name))
-		}
-	}
-
-	return "⚠️ 以下 MCP 服务需要授权后才能使用，请点击链接完成授权，然后重新发送你的消息：\n" +
-		strings.Join(lines, "\n")
-}
-
-// appendIMAuthNotice appends an authorization notice to an existing reply body,
-// separated by a blank line. When the body is empty the notice becomes the body.
-func appendIMAuthNotice(body, notice string) string {
-	if notice == "" {
-		return body
-	}
-	if strings.TrimSpace(body) == "" {
-		return notice
-	}
-	return body + "\n\n" + notice
 }
 
 func buildIMQARequest(
@@ -811,10 +682,8 @@ func NewService(
 	modelService interfaces.ModelService,
 	streamManager interfaces.StreamManager,
 	defaultFileSvc interfaces.FileService,
-	oauthManager *mcppkg.OAuthManager,
 	redisClient *redis.Client,
 	appCfg *config.Config,
-	storageResolver interfaces.StorageBackendResolver,
 ) *Service {
 	// Resolve IM configuration with defaults.
 	workers, maxQueue, maxPerUser, globalMaxWorkers, rlWindow, rlMax := resolveIMConfig(appCfg)
@@ -839,8 +708,6 @@ func NewService(
 		modelService:     modelService,
 		streamManager:    streamManager,
 		defaultFileSvc:   defaultFileSvc,
-		storageResolver:  storageResolver,
-		oauthManager:     oauthManager,
 		cmdRegistry:      registry,
 		channels:         make(map[string]*channelState),
 		adapterFactories: make(map[string]AdapterFactory),
@@ -994,12 +861,6 @@ func (s *Service) startChannelInternal(channel *IMChannel, factory AdapterFactor
 	}
 
 	s.mu.Lock()
-	// Idempotency: another goroutine may have started this channel while
-	// factory was running above (factory is called unlocked). Stop the old
-	// state before overwriting so its adapter / long connection doesn't leak.
-	if existing, ok := s.channels[channel.ID]; ok {
-		s.stopChannelLocked(channel.ID, existing)
-	}
 	s.channels[channel.ID] = &channelState{
 		Channel:      channel,
 		Adapter:      adapter,
@@ -1103,31 +964,6 @@ func (s *Service) wsLeaderRenewLoop(ctx context.Context, channelID string) {
 				s.StopChannel(channelID)
 				return
 			}
-			// Still the leader — verify the channel is still active. A
-			// delete/disable is served by whichever instance got the HTTP
-			// request; without this check the leader would keep the long
-			// connection open until process restart. The renew interval
-			// bounds the worst-case lag.
-			ch, err := s.GetChannelByID(channelID)
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				logger.Infof(context.Background(),
-					"[IM] Channel %s deleted; leader stepping down", channelID)
-				s.StopChannel(channelID)
-				return
-			}
-			if err != nil {
-				// Transient DB error — don't stop a possibly-healthy channel
-				// on a DB hiccup. Skip this round; the next renewal re-checks.
-				logger.Warnf(context.Background(),
-					"[IM] DB check failed for channel %s during leader renewal: %v (skipping this round)", channelID, err)
-				continue
-			}
-			if !ch.Enabled {
-				logger.Infof(context.Background(),
-					"[IM] Channel %s disabled; leader stepping down", channelID)
-				s.StopChannel(channelID)
-				return
-			}
 		case <-ctx.Done():
 			return
 		}
@@ -1148,34 +984,6 @@ func (s *Service) wsLeaderRetryLoop(channel *IMChannel) {
 				return
 			}
 			if s.tryAcquireWSLeader(channel.ID) {
-				// Re-check the DB before starting: the channel may have been
-				// deleted or disabled on another instance while we waited for
-				// leadership. The in-memory `channel` is a startup snapshot and
-				// won't reflect that, so without this guard we'd resurrect a
-				// stopped channel (and reopen its long connection).
-				fresh, err := s.GetChannelByID(channel.ID)
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					// Channel was actually deleted — give up for good.
-					s.releaseWSLeader(channel.ID)
-					logger.Infof(context.Background(),
-						"[IM] Channel %s deleted while waiting for leadership; aborting leader takeover", channel.ID)
-					return
-				}
-				if err != nil {
-					// Transient DB error — don't make a destructive decision.
-					// Release the lock for this round and retry on the next tick.
-					s.releaseWSLeader(channel.ID)
-					logger.Warnf(context.Background(),
-						"[IM] DB check failed for channel %s during leader takeover: %v (will retry)", channel.ID, err)
-					continue
-				}
-				if !fresh.Enabled {
-					s.releaseWSLeader(channel.ID)
-					logger.Infof(context.Background(),
-						"[IM] Channel %s disabled while waiting for leadership; aborting leader takeover", channel.ID)
-					return
-				}
-				channel = fresh // use latest config (credentials/mode may have changed)
 				logger.Infof(context.Background(),
 					"[IM] Acquired leadership for channel %s, starting adapter", channel.ID)
 				s.mu.RLock()
@@ -1455,7 +1263,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		return fmt.Errorf("get tenant: %w", err)
 	}
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
-	sessionCtx = withIMIdentity(sessionCtx, tenantID, channelID, msg)
+	sessionCtx = withIMIdentity(sessionCtx, tenantID)
 
 	// 2. Resolve or create a WeKnora session
 	channelSession, err := s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)
@@ -1631,7 +1439,7 @@ func (s *Service) executeQARequest(req *qaRequest) {
 	}
 
 	reply := &ReplyMessage{
-		Content: formatIMOutboundAnswer(ctx, answer, req.tenant, s.defaultFileSvc, s.storageResolver),
+		Content: formatIMOutboundAnswer(ctx, answer, req.tenant, s.defaultFileSvc),
 		IsFinal: true,
 	}
 	if err := req.adapter.SendReply(ctx, req.msg, reply); err != nil {
@@ -2088,11 +1896,6 @@ func (s *Service) handleMessageStream(ctx context.Context, msg *IncomingMessage,
 
 		agentCompleteFinalAnswer string
 		streamedAny              bool
-
-		// mcpAuthServices collects OAuth services that need out-of-band
-		// authorization (IM cannot resolve the in-conversation prompt).
-		mcpAuthServices []imMCPAuthService
-		mcpAuthSeen     = make(map[string]bool)
 	)
 	closeDone := func() { closeOnce.Do(func() { close(done) }) }
 	closeComplete := func() { completeOnce.Do(func() { close(completeDone) }) }
@@ -2297,23 +2100,6 @@ func (s *Service) handleMessageStream(ctx context.Context, msg *IncomingMessage,
 		return nil
 	})
 
-	// An OAuth-enabled MCP service the IM user has not authorized yet. IM cannot
-	// resolve the in-conversation prompt, so collect the service name and append
-	// an authorization notice to the final reply (deduped per service).
-	eventBus.On(event.EventMCPOAuthRequired, func(_ context.Context, evt event.Event) error {
-		data, ok := evt.Data.(event.MCPOAuthRequiredData)
-		if !ok {
-			return nil
-		}
-		bufMu.Lock()
-		if !mcpAuthSeen[data.ServiceID] {
-			mcpAuthSeen[data.ServiceID] = true
-			mcpAuthServices = append(mcpAuthServices, imMCPAuthService{ID: data.ServiceID, Name: data.ServiceName})
-		}
-		bufMu.Unlock()
-		return nil
-	})
-
 	// Determine whether to use agent mode (already set above for event handlers).
 	requestID := uuid.New().String()
 
@@ -2386,7 +2172,7 @@ func (s *Service) handleMessageStream(ctx context.Context, msg *IncomingMessage,
 			displaySource = displaySource[:cut]
 		}
 
-		display := cleanIMContent(ctx, displaySource, tenant, s.defaultFileSvc, s.storageResolver)
+		display := cleanIMContent(ctx, displaySource, tenant, s.defaultFileSvc)
 		if err := streamer.UpdateStreamContent(ctx, msg, streamID, display); err != nil {
 			logger.Warnf(ctx, "[IM] UpdateStreamContent failed: %v", err)
 		}
@@ -2422,10 +2208,9 @@ loop:
 	answer := resolvedAnswer
 	finalErr := qaErr
 	noVisibleContent := !streamedAny && strings.TrimSpace(resolvedAnswer) == ""
-	authServices := append([]imMCPAuthService(nil), mcpAuthServices...)
 	bufMu.Unlock()
 
-	finalDisplay := cleanIMContent(ctx, FormatIMFinalFromParts(parts), tenant, s.defaultFileSvc, s.storageResolver)
+	finalDisplay := cleanIMContent(ctx, FormatIMFinalFromParts(parts), tenant, s.defaultFileSvc)
 	if noVisibleContent || finalDisplay == "" {
 		fallback := "抱歉，我暂时无法回答这个问题。"
 		if finalErr != nil {
@@ -2435,10 +2220,6 @@ loop:
 		if answer == "" {
 			answer = fallback
 		}
-	}
-	if notice := s.buildIMMCPAuthNotice(ctx, authServices); notice != "" {
-		finalDisplay = appendIMAuthNotice(finalDisplay, notice)
-		answer = appendIMAuthNotice(answer, notice)
 	}
 
 	if err := streamer.FinalizeStream(ctx, msg, streamID, finalDisplay); err != nil {
@@ -2472,7 +2253,7 @@ func (s *Service) fallbackNonStream(ctx context.Context, msg *IncomingMessage, s
 		answer = "抱歉，处理您的问题时出现了异常，请稍后再试。"
 	}
 
-	return adapter.SendReply(ctx, msg, &ReplyMessage{Content: formatIMOutboundAnswer(ctx, answer, tenant, s.defaultFileSvc, s.storageResolver), IsFinal: true})
+	return adapter.SendReply(ctx, msg, &ReplyMessage{Content: formatIMOutboundAnswer(ctx, answer, tenant, s.defaultFileSvc), IsFinal: true})
 }
 
 // runQA executes the WeKnora QA pipeline and returns the full answer text.
@@ -2488,8 +2269,6 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	var answerMu sync.Mutex
 	var answerBuilder strings.Builder
 	var qaErr error
-	var mcpAuthServices []imMCPAuthService
-	mcpAuthSeen := make(map[string]bool)
 	done := make(chan struct{})
 	completeDone := make(chan struct{})
 	var closeOnce sync.Once
@@ -2522,22 +2301,6 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 		answerMu.Unlock()
 		closeDone()
 		closeComplete()
-		return nil
-	})
-
-	// Collect OAuth services that need out-of-band authorization (IM cannot
-	// resolve the in-conversation prompt); appended to the answer below.
-	eventBus.On(event.EventMCPOAuthRequired, func(_ context.Context, evt event.Event) error {
-		data, ok := evt.Data.(event.MCPOAuthRequiredData)
-		if !ok {
-			return nil
-		}
-		answerMu.Lock()
-		if !mcpAuthSeen[data.ServiceID] {
-			mcpAuthSeen[data.ServiceID] = true
-			mcpAuthServices = append(mcpAuthServices, imMCPAuthService{ID: data.ServiceID, Name: data.ServiceName})
-		}
-		answerMu.Unlock()
 		return nil
 	})
 
@@ -2641,7 +2404,6 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	answerMu.Lock()
 	answer := answerBuilder.String()
 	qaError := qaErr
-	authServices := append([]imMCPAuthService(nil), mcpAuthServices...)
 	answerMu.Unlock()
 
 	if answer == "" && qaError != nil {
@@ -2649,9 +2411,6 @@ func (s *Service) runQA(ctx context.Context, session *types.Session, query strin
 	}
 	if answer == "" {
 		answer = "抱歉，我暂时无法回答这个问题。"
-	}
-	if notice := s.buildIMMCPAuthNotice(ctx, authServices); notice != "" {
-		answer = appendIMAuthNotice(answer, notice)
 	}
 
 	// Update assistant message with the full answer (including citation tags for web rendering).
@@ -2919,7 +2678,7 @@ func (s *Service) processFileToKnowledgeBase(ctx context.Context, msg *IncomingM
 	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
 	if err != nil {
 		logger.Errorf(ctx, "[IM] Failed to get tenant %d for file processing: %v", tenantID, err)
-		s.sendFileResult(ctx, adapter, msg, msg.FileName, false, "获取空间信息失败", channel)
+		s.sendFileResult(ctx, adapter, msg, msg.FileName, false, "获取租户信息失败", channel)
 		return
 	}
 	kbCtx := context.WithValue(ctx, types.TenantIDContextKey, tenantID)

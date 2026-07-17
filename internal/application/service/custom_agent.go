@@ -30,8 +30,6 @@ type customAgentService struct {
 	kbService      interfaces.KnowledgeBaseService
 	kbShareService interfaces.KBShareService
 	wikiPageRepo   interfaces.WikiPageRepository
-	tagRepo        interfaces.KnowledgeTagRepository
-	knowledgeRepo  interfaces.KnowledgeRepository
 }
 
 // NewCustomAgentService creates a new custom agent service
@@ -41,8 +39,6 @@ func NewCustomAgentService(
 	kbService interfaces.KnowledgeBaseService,
 	kbShareService interfaces.KBShareService,
 	wikiPageRepo interfaces.WikiPageRepository,
-	tagRepo interfaces.KnowledgeTagRepository,
-	knowledgeRepo interfaces.KnowledgeRepository,
 ) interfaces.CustomAgentService {
 	return &customAgentService{
 		repo:           repo,
@@ -50,8 +46,6 @@ func NewCustomAgentService(
 		kbService:      kbService,
 		kbShareService: kbShareService,
 		wikiPageRepo:   wikiPageRepo,
-		tagRepo:        tagRepo,
-		knowledgeRepo:  knowledgeRepo,
 	}
 }
 
@@ -97,9 +91,6 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 
 	// Set defaults
 	agent.EnsureDefaults()
-	if err := agent.Config.QuestionSuggestions.Validate(); err != nil {
-		return nil, err
-	}
 
 	logger.Infof(ctx, "Creating custom agent, ID: %s, tenant ID: %d, name: %s, agent_mode: %s",
 		agent.ID, agent.TenantID, agent.Name, agent.Config.AgentMode)
@@ -135,7 +126,6 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 		agent, err := s.repo.GetAgentByID(ctx, id, tenantID)
 		if err == nil {
 			// Found in database, return with customized config
-			agent.EnsureDefaults()
 			return agent, nil
 		}
 		// Not in database, return default built-in agent from registry (i18n-aware)
@@ -156,7 +146,6 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 		return nil, err
 	}
 
-	agent.EnsureDefaults()
 	return agent, nil
 }
 
@@ -173,7 +162,6 @@ func (s *customAgentService) GetAgentByIDAndTenant(ctx context.Context, id strin
 		}
 		return nil, err
 	}
-	agent.EnsureDefaults()
 	return agent, nil
 }
 
@@ -196,7 +184,6 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 	// Track which built-in agents exist in database
 	builtinInDB := make(map[string]bool)
 	for _, agent := range allAgents {
-		agent.EnsureDefaults()
 		if types.IsBuiltinAgentID(agent.ID) {
 			builtinInDB[agent.ID] = true
 		}
@@ -280,9 +267,6 @@ func (s *customAgentService) UpdateAgent(ctx context.Context, agent *types.Custo
 
 	// Ensure defaults
 	existingAgent.EnsureDefaults()
-	if err := existingAgent.Config.QuestionSuggestions.Validate(); err != nil {
-		return nil, err
-	}
 
 	logger.Infof(ctx, "Updating custom agent, ID: %s, name: %s", agent.ID, agent.Name)
 
@@ -316,9 +300,6 @@ func (s *customAgentService) updateBuiltinAgent(ctx context.Context, agent *type
 		existingAgent.Config = agent.Config
 		existingAgent.UpdatedAt = time.Now()
 		existingAgent.EnsureDefaults()
-		if err := existingAgent.Config.QuestionSuggestions.Validate(); err != nil {
-			return nil, err
-		}
 
 		logger.Infof(ctx, "Updating built-in agent config, ID: %s", agent.ID)
 
@@ -346,9 +327,6 @@ func (s *customAgentService) updateBuiltinAgent(ctx context.Context, agent *type
 		UpdatedAt:   time.Now(),
 	}
 	newAgent.EnsureDefaults()
-	if err := newAgent.Config.QuestionSuggestions.Validate(); err != nil {
-		return nil, err
-	}
 
 	logger.Infof(ctx, "Creating built-in agent config record, ID: %s, tenant ID: %d", agent.ID, tenantID)
 
@@ -471,42 +449,10 @@ func (s *customAgentService) GetSuggestedQuestions(
 	agentID string,
 	kbIDs []string,
 	knowledgeIDs []string,
-	tagScopes []types.TagScope,
 	limit int,
-) ([]types.SuggestedQuestion, error) {
-	return s.getSuggestedQuestions(ctx, agentID, kbIDs, knowledgeIDs, tagScopes, limit, true)
-}
-
-func (s *customAgentService) GetKnowledgeSuggestedQuestions(
-	ctx context.Context,
-	agentID string,
-	kbIDs []string,
-	knowledgeIDs []string,
-	tagScopes []types.TagScope,
-	limit int,
-) ([]types.SuggestedQuestion, error) {
-	return s.getSuggestedQuestions(ctx, agentID, kbIDs, knowledgeIDs, tagScopes, limit, false)
-}
-
-func (s *customAgentService) getSuggestedQuestions(
-	ctx context.Context,
-	agentID string,
-	kbIDs []string,
-	knowledgeIDs []string,
-	tagScopes []types.TagScope,
-	limit int,
-	includeCurated bool,
 ) ([]types.SuggestedQuestion, error) {
 	if limit <= 0 {
 		limit = 6
-	}
-
-	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, kbIDs, knowledgeIDs); err != nil {
-		return nil, err
-	}
-	scopeTagIDs := flattenTagScopeIDs(tagScopes)
-	if err := types.AuthorizeTenantAPIKeyOptionalTagIDs(ctx, scopeTagIDs); err != nil {
-		return nil, err
 	}
 
 	// Get tenant ID from context
@@ -521,56 +467,24 @@ func (s *customAgentService) getSuggestedQuestions(
 		return nil, err
 	}
 
-	var curated []types.SuggestedQuestion
-	starterMode := types.SuggestionModeKnowledge
+	var result []types.SuggestedQuestion
 
-	if includeCurated {
-		suggestionConfig := agent.Config.QuestionSuggestions
-		if suggestionConfig == nil || !suggestionConfig.Starters.Enabled {
-			return []types.SuggestedQuestion{}, nil
-		}
-		if limit > suggestionConfig.Starters.Count {
-			limit = suggestionConfig.Starters.Count
-		}
-		starterMode = suggestionConfig.Starters.Mode
-		// Add curated agent prompts first (highest priority).
-		if suggestionConfig.Starters.Mode == types.SuggestionModeCurated ||
-			suggestionConfig.Starters.Mode == types.SuggestionModeHybrid {
-			for _, prompt := range suggestionConfig.Starters.Items {
-				if strings.TrimSpace(prompt) == "" {
-					continue
-				}
-				curated = append(curated, types.SuggestedQuestion{
-					Question: prompt,
-					Source:   "agent_config",
-				})
+	// 1. Add agent config suggested_prompts first (highest priority)
+	if len(agent.Config.SuggestedPrompts) > 0 {
+		for _, prompt := range agent.Config.SuggestedPrompts {
+			if strings.TrimSpace(prompt) == "" {
+				continue
 			}
-		}
-		if suggestionConfig.Starters.Mode == types.SuggestionModeCurated {
-			return s.truncateQuestions(curated, limit), nil
-		}
-	}
-
-	resolvedTags := resolvedSuggestionTagScopes{}
-	if len(scopeTagIDs) > 0 {
-		var err error
-		resolvedTags, err = s.resolveSuggestionTagScopes(ctx, tenantID, tagScopes)
-		if err != nil {
-			logger.ErrorWithFields(ctx, err, map[string]interface{}{
-				"agent_id":      agentID,
-				"scope_tag_ids": scopeTagIDs,
+			result = append(result, types.SuggestedQuestion{
+				Question: prompt,
+				Source:   "agent_config",
 			})
-			return finalizeStarterSuggestions(curated, nil, starterMode, limit), nil
-		}
-		knowledgeIDs = mergeUniqueStrings(knowledgeIDs, resolvedTags.KnowledgeIDs)
-		if len(knowledgeIDs) == 0 && len(resolvedTags.TagIDsByTenant) == 0 {
-			return finalizeStarterSuggestions(curated, nil, starterMode, limit), nil
 		}
 	}
 
 	// 2. Determine knowledge base scope
 	effectiveKBIDs := kbIDs
-	if len(effectiveKBIDs) == 0 && len(knowledgeIDs) == 0 && len(resolvedTags.TagIDsByTenant) == 0 {
+	if len(effectiveKBIDs) == 0 && len(knowledgeIDs) == 0 {
 		// Use agent's KB configuration
 		switch agent.Config.KBSelectionMode {
 		case "all":
@@ -580,7 +494,7 @@ func (s *customAgentService) getSuggestedQuestions(
 					"agent_id": agentID,
 				})
 				// Return what we have so far (agent_config suggestions)
-				return finalizeStarterSuggestions(curated, nil, starterMode, limit), nil
+				return s.truncateQuestions(result, limit), nil
 			}
 			// Honor the agent's implicit/explicit capability requirements so
 			// e.g. a quick-answer (RAG-only) agent doesn't surface wiki-only
@@ -598,34 +512,27 @@ func (s *customAgentService) getSuggestedQuestions(
 			effectiveKBIDs = agent.Config.KnowledgeBases
 		case "none":
 			// No KB access, return agent_config suggestions only
-			return finalizeStarterSuggestions(curated, nil, starterMode, limit), nil
+			return s.truncateQuestions(result, limit), nil
 		default:
 			// Default to agent's configured KBs
 			effectiveKBIDs = agent.Config.KnowledgeBases
 		}
 	}
-	// Match the chat retrieval target semantics: a tag scope narrows its parent
-	// KB even when that KB is present in the agent's preselected KB list. Other
-	// explicitly selected KBs remain additive.
-	effectiveKBIDs = excludeSuggestionStrings(effectiveKBIDs, resolvedTags.KnowledgeBaseIDs)
 
-	filteredKBIDs, err := types.FilterKnowledgeBasesForTenantAPIKeyScope(ctx, kbIDs, effectiveKBIDs)
-	if err != nil {
-		return nil, err
-	}
-	effectiveKBIDs = filteredKBIDs
-
-	if len(effectiveKBIDs) == 0 && len(knowledgeIDs) == 0 && len(resolvedTags.TagIDsByTenant) == 0 {
-		return finalizeStarterSuggestions(curated, nil, starterMode, limit), nil
+	if len(effectiveKBIDs) == 0 && len(knowledgeIDs) == 0 {
+		return s.truncateQuestions(result, limit), nil
 	}
 
 	// Deduplicate questions we've already collected
 	seen := make(map[string]bool)
-	for _, q := range curated {
+	for _, q := range result {
 		seen[q.Question] = true
 	}
 
-	remaining := limit
+	remaining := limit - len(result)
+	if remaining <= 0 {
+		return s.truncateQuestions(result, limit), nil
+	}
 
 	// 3. Collect candidate chunks from both FAQ and Document KBs,
 	//    grouped by knowledge_id for diversity.
@@ -647,21 +554,16 @@ func (s *customAgentService) getSuggestedQuestions(
 	// rows live under that tenant. Without this grouping a caller in tenant A
 	// querying a KB shared from tenant B would hit `tenant_id = A` and get zero
 	// rows back — the symptom is "suggested questions never appear for shared KBs".
-	scopeKBIDs := mergeUniqueStrings(queryKBIDs, resolvedTags.KnowledgeBaseIDs)
-	kbGroups := s.groupKBIDsByEffectiveTenant(ctx, tenantID, scopeKBIDs)
+	kbGroups := s.groupKBIDsByEffectiveTenant(ctx, tenantID, queryKBIDs)
 	// Always keep the caller's tenant in the iteration so knowledge_ids-only
 	// requests (no kbIDs) still execute one query under the caller's tenant.
-	if len(scopeKBIDs) == 0 {
+	if len(queryKBIDs) == 0 {
 		kbGroups[tenantID] = nil
 	}
 
 	// Collect FAQ recommended chunks
 	for groupTenantID, groupKBIDs := range kbGroups {
-		explicitGroupKBIDs := intersectSuggestionStrings(groupKBIDs, queryKBIDs)
-		groupTagIDs := resolvedTags.TagIDsByTenant[groupTenantID]
-		faqChunks, err := s.chunkRepo.ListRecommendedFAQChunks(
-			ctx, groupTenantID, explicitGroupKBIDs, queryKnowledgeIDs, groupTagIDs, fetchLimit,
-		)
+		faqChunks, err := s.chunkRepo.ListRecommendedFAQChunks(ctx, groupTenantID, groupKBIDs, queryKnowledgeIDs, fetchLimit)
 		if err != nil {
 			logger.ErrorWithFields(ctx, err, map[string]interface{}{
 				"agent_id":  agentID,
@@ -688,8 +590,7 @@ func (s *customAgentService) getSuggestedQuestions(
 
 	// Collect Document chunks with generated questions
 	for groupTenantID, groupKBIDs := range kbGroups {
-		explicitGroupKBIDs := intersectSuggestionStrings(groupKBIDs, queryKBIDs)
-		docChunks, err := s.chunkRepo.ListRecentDocumentChunksWithQuestions(ctx, groupTenantID, explicitGroupKBIDs, queryKnowledgeIDs, fetchLimit)
+		docChunks, err := s.chunkRepo.ListRecentDocumentChunksWithQuestions(ctx, groupTenantID, groupKBIDs, queryKnowledgeIDs, fetchLimit)
 		if err != nil {
 			logger.ErrorWithFields(ctx, err, map[string]interface{}{
 				"agent_id":  agentID,
@@ -715,10 +616,11 @@ func (s *customAgentService) getSuggestedQuestions(
 		}
 	}
 
-	// Collect Wiki pages as a fallback source, but only for KBs the caller selected
-	// explicitly. A tag's parent KB is merely an ownership boundary; widening a
-	// tag-only scope to arbitrary Wiki pages would make the suggestions unanswerable
-	// inside the user's selected range.
+	// Collect Wiki pages as a fallback source. This covers Wiki-only KBs where no
+	// document chunks carry AI-generated questions (question_generation is skipped
+	// when the KB does not need an embedding model). knowledge_id filter is
+	// intentionally ignored here because wiki pages are authored at the KB level
+	// and are not 1:1 with source knowledge items.
 	//
 	// Skip entirely for quick-answer (RAG-only) agents: those can't ever
 	// retrieve a wiki page, so surfacing wiki-derived suggestions would lure
@@ -726,11 +628,10 @@ func (s *customAgentService) getSuggestedQuestions(
 	// context. Smart-reasoning agents that opt in to wiki tools keep this.
 	if agent.Config.AgentMode != types.AgentModeQuickAnswer && s.wikiPageRepo != nil {
 		for groupTenantID, groupKBIDs := range kbGroups {
-			explicitGroupKBIDs := intersectSuggestionStrings(groupKBIDs, queryKBIDs)
-			if len(explicitGroupKBIDs) == 0 {
+			if len(groupKBIDs) == 0 {
 				continue
 			}
-			wikiPages, err := s.wikiPageRepo.ListRecentForSuggestions(ctx, groupTenantID, explicitGroupKBIDs, fetchLimit)
+			wikiPages, err := s.wikiPageRepo.ListRecentForSuggestions(ctx, groupTenantID, groupKBIDs, fetchLimit)
 			if err != nil {
 				logger.ErrorWithFields(ctx, err, map[string]interface{}{
 					"agent_id":  agentID,
@@ -769,18 +670,17 @@ func (s *customAgentService) getSuggestedQuestions(
 	})
 
 	// Round-robin pick one question from each document in turn.
-	knowledgeResult := make([]types.SuggestedQuestion, 0, limit)
 	offsets := make(map[string]int, len(bucketKeys))
-	for len(knowledgeResult) < limit {
+	for len(result) < limit {
 		picked := false
 		for _, key := range bucketKeys {
-			if len(knowledgeResult) >= limit {
+			if len(result) >= limit {
 				break
 			}
 			qs := buckets[key]
 			idx := offsets[key]
 			if idx < len(qs) {
-				knowledgeResult = append(knowledgeResult, qs[idx])
+				result = append(result, qs[idx])
 				offsets[key] = idx + 1
 				picked = true
 			}
@@ -790,211 +690,7 @@ func (s *customAgentService) getSuggestedQuestions(
 		}
 	}
 
-	return finalizeStarterSuggestions(curated, knowledgeResult, starterMode, limit), nil
-}
-
-type resolvedSuggestionTagScopes struct {
-	KnowledgeBaseIDs []string
-	KnowledgeIDs     []string
-	TagIDsByTenant   map[uint64][]string
-}
-
-// resolveSuggestionTagScopes keeps tag ownership separate from whole-KB
-// selection. Document tags become concrete knowledge IDs; FAQ tags remain
-// chunk tag filters. Scoped inputs also let shared-KB tags resolve against the
-// source tenant that owns the tag and chunk rows.
-func (s *customAgentService) resolveSuggestionTagScopes(
-	ctx context.Context,
-	callerTenantID uint64,
-	tagScopes []types.TagScope,
-) (resolvedSuggestionTagScopes, error) {
-	result := resolvedSuggestionTagScopes{TagIDsByTenant: make(map[uint64][]string)}
-	if len(tagScopes) == 0 || s.tagRepo == nil || s.knowledgeRepo == nil || s.kbService == nil {
-		return result, nil
-	}
-
-	byKB := make(map[string][]string)
-	for _, scope := range tagScopes {
-		if scope.KnowledgeBaseID == "" {
-			continue
-		}
-		for _, tagID := range scope.TagIDs {
-			if tagID == "" {
-				continue
-			}
-			byKB[scope.KnowledgeBaseID] = append(byKB[scope.KnowledgeBaseID], tagID)
-		}
-	}
-	if len(byKB) == 0 {
-		return result, nil
-	}
-
-	kbIDs := make([]string, 0, len(byKB))
-	for kbID := range byKB {
-		kbIDs = append(kbIDs, kbID)
-	}
-	kbGroups := s.groupKBIDsByEffectiveTenant(ctx, callerTenantID, kbIDs)
-	for tenantID, groupKBIDs := range kbGroups {
-		for _, kbID := range groupKBIDs {
-			requested := mergeUniqueStrings(nil, byKB[kbID])
-			tags, err := s.tagRepo.GetByIDs(ctx, tenantID, requested)
-			if err != nil {
-				return result, err
-			}
-			requestedSet := make(map[string]bool, len(requested))
-			for _, id := range requested {
-				requestedSet[id] = true
-			}
-			validTagIDs := make([]string, 0, len(tags))
-			for _, tag := range tags {
-				if tag != nil && tag.KnowledgeBaseID == kbID && requestedSet[tag.ID] {
-					validTagIDs = append(validTagIDs, tag.ID)
-				}
-			}
-			if len(validTagIDs) == 0 {
-				continue
-			}
-
-			result.KnowledgeBaseIDs = mergeUniqueStrings(result.KnowledgeBaseIDs, []string{kbID})
-			result.TagIDsByTenant[tenantID] = mergeUniqueStrings(result.TagIDsByTenant[tenantID], validTagIDs)
-			knowledgeIDs, err := s.knowledgeRepo.ListIDsByTagIDs(ctx, tenantID, kbID, validTagIDs)
-			if err != nil {
-				return result, err
-			}
-			result.KnowledgeIDs = mergeUniqueStrings(result.KnowledgeIDs, knowledgeIDs)
-		}
-	}
-	return result, nil
-}
-
-func flattenTagScopeIDs(scopes []types.TagScope) []string {
-	var ids []string
-	for _, scope := range scopes {
-		ids = mergeUniqueStrings(ids, scope.TagIDs)
-	}
-	return ids
-}
-
-func intersectSuggestionStrings(values, allowed []string) []string {
-	if len(values) == 0 || len(allowed) == 0 {
-		return nil
-	}
-	allowedSet := make(map[string]bool, len(allowed))
-	for _, value := range allowed {
-		allowedSet[value] = true
-	}
-	var result []string
-	for _, value := range values {
-		if value != "" && allowedSet[value] {
-			result = append(result, value)
-		}
-	}
-	return result
-}
-
-func excludeSuggestionStrings(values, excluded []string) []string {
-	if len(values) == 0 || len(excluded) == 0 {
-		return values
-	}
-	excludedSet := make(map[string]bool, len(excluded))
-	for _, value := range excluded {
-		excludedSet[value] = true
-	}
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		if value != "" && !excludedSet[value] {
-			result = append(result, value)
-		}
-	}
-	return result
-}
-
-func finalizeStarterSuggestions(
-	curated []types.SuggestedQuestion,
-	knowledge []types.SuggestedQuestion,
-	mode string,
-	limit int,
-) []types.SuggestedQuestion {
-	if limit <= 0 {
-		return []types.SuggestedQuestion{}
-	}
-	switch mode {
-	case types.SuggestionModeCurated:
-		return truncateSuggestedQuestions(curated, limit)
-	case types.SuggestionModeHybrid:
-		return mergeHybridStarterSuggestions(curated, knowledge, limit)
-	default:
-		return truncateSuggestedQuestions(knowledge, limit)
-	}
-}
-
-// mergeHybridStarterSuggestions prioritizes curated starters while reserving
-// about one third of visible slots for scope-aware knowledge questions.
-func mergeHybridStarterSuggestions(
-	curated []types.SuggestedQuestion,
-	knowledge []types.SuggestedQuestion,
-	limit int,
-) []types.SuggestedQuestion {
-	if limit <= 0 {
-		return []types.SuggestedQuestion{}
-	}
-	knowledgeSlots := 0
-	if limit > 1 {
-		knowledgeSlots = (limit + 1) / 3
-	}
-	curatedSlots := limit - knowledgeSlots
-	result := make([]types.SuggestedQuestion, 0, limit)
-	seen := make(map[string]bool, limit)
-	appendFrom := func(items []types.SuggestedQuestion, max int) {
-		added := 0
-		for _, item := range items {
-			if len(result) == limit || (max >= 0 && added == max) {
-				return
-			}
-			key := strings.ToLower(strings.TrimSpace(item.Question))
-			if key == "" || seen[key] {
-				continue
-			}
-			seen[key] = true
-			result = append(result, item)
-			added++
-		}
-	}
-	appendFrom(curated, curatedSlots)
-	appendFrom(knowledge, knowledgeSlots)
-	appendFrom(curated, -1)
-	appendFrom(knowledge, -1)
-	return result
-}
-
-func truncateSuggestedQuestions(questions []types.SuggestedQuestion, limit int) []types.SuggestedQuestion {
-	if len(questions) > limit {
-		return questions[:limit]
-	}
-	return questions
-}
-
-func mergeUniqueStrings(base, extra []string) []string {
-	if len(extra) == 0 {
-		return base
-	}
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, s := range base {
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	for _, s := range extra {
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	return out
+	return s.truncateQuestions(result, limit), nil
 }
 
 // truncateQuestions truncates the question list to the specified limit

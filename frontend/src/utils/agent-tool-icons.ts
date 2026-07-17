@@ -1,15 +1,9 @@
 /** TDesign icon names for agent / RAG pipeline tool steps. */
-export function getAgentToolIconName(
-  toolName: string,
-  searchSource?: 'knowledge' | 'web' | 'mixed',
-): string {
+export function getAgentToolIconName(toolName: string): string {
   if (toolName === 'thinking') {
     return 'ai-search'
   }
   if (toolName === 'search_knowledge' || toolName === 'knowledge_search') {
-    if (searchSource === 'web') {
-      return 'internet'
-    }
     return 'data-search'
   }
   if (toolName === 'wiki_search') {
@@ -32,9 +26,6 @@ export function getAgentToolIconName(
   }
   if (toolName === 'image_analysis' || toolName === 'query_understand') {
     return 'ai-search'
-  }
-  if (toolName === 'attachment_parsing') {
-    return 'attach'
   }
   if (toolName.startsWith('mcp_')) {
     return 'terminal'
