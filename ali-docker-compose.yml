@@ -1,6 +1,6 @@
 services:
   frontend:
-    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-ui:${WEKNORA_VERSION:-latest}
+    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-ui:${WEKNORA_VERSION:-v0.7.0}
     # Requires frontend/dist — run ./scripts/build_frontend_dist.sh before --build
     container_name: WeKnora-frontend
     ports:
@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-app:${WEKNORA_VERSION:-latest}
+    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-app:${WEKNORA_VERSION:-v0.7.0}
     container_name: WeKnora-app
     ports:
       - "${APP_PORT:-8080}:8080"
@@ -175,7 +175,7 @@ services:
       # Agent Skills Sandbox
       - WEKNORA_SANDBOX_MODE=${WEKNORA_SANDBOX_MODE:-docker}
       - WEKNORA_SANDBOX_TIMEOUT=${WEKNORA_SANDBOX_TIMEOUT:-60}
-      - WEKNORA_SANDBOX_DOCKER_IMAGE=${WEKNORA_SANDBOX_DOCKER_IMAGE:-crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-sandbox:${WEKNORA_VERSION:-latest}}
+      - WEKNORA_SANDBOX_DOCKER_IMAGE=${WEKNORA_SANDBOX_DOCKER_IMAGE:-crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-sandbox:${WEKNORA_VERSION:-v0.7.0}}
       # Agent LLM call timeout
       - WEKNORA_AGENT_LLM_TIMEOUT=${WEKNORA_AGENT_LLM_TIMEOUT:-}
       - WEKNORA_AGENT_TOOL_APPROVAL_TIMEOUT=${WEKNORA_AGENT_TOOL_APPROVAL_TIMEOUT:-}
@@ -203,7 +203,7 @@ services:
 
   # Sandbox 镜像：仅用于 build/pull，非常驻服务；app 执行 Skills 时按需 docker run 该镜像，用毕即释
   sandbox:
-    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-sandbox:${WEKNORA_VERSION:-latest}
+    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-sandbox:${WEKNORA_VERSION:-v0.7.0}
     container_name: WeKnora-sandbox
     profiles:
       - full
@@ -211,7 +211,7 @@ services:
     restart: "no"
 
   docreader:
-    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-docreader:${WEKNORA_VERSION:-latest}
+    image: crpi-9sisrxob2rzrth8y.cn-chengdu.personal.cr.aliyuncs.com/bushrose/weknora-docreader:${WEKNORA_VERSION:-v0.7.0}
     container_name: WeKnora-docreader
     # docreader gRPC ships without auth/TLS and is only consumed by the app
     # container over the WeKnora-network (DOCREADER_ADDR defaults to
@@ -322,7 +322,7 @@ services:
       - full
 
   searxng:
-    image: searxng/searxng:latest
+    image: searxng/searxng:v0.7.0
     container_name: WeKnora-searxng
     # Bind to loopback by default; override SEARXNG_BIND=0.0.0.0 only after
     # rotating SEARXNG_SECRET and (optionally) re-enabling limiter in settings.yml.
@@ -520,7 +520,7 @@ services:
       - doris
 
   dex:
-    image: dexidp/dex:latest
+    image: dexidp/dex:v0.7.0
     container_name: dex
     ports:
       - "5556:5556"
