@@ -829,6 +829,19 @@ const connectorDefs = computed<ConnectorDef[]>(() => [
       { key: 'app_password', labelKey: 'datasource.nextcloud.appPassword', placeholder: '', secret: true, hintKey: 'datasource.nextcloud.appPasswordHint' },
     ],
   },
+  {
+    type: 'webdav',
+    available: true,
+    docUrl: '',
+    permissionDocUrl: '',
+    permissionPageUrl: '',
+    requiredPermissions: [],
+    fields: [
+      { key: 'base_url', labelKey: 'datasource.field.webdavBaseUrl', placeholder: 'https://dav.example.com/remote.php/dav/files/user' },
+      { key: 'username', labelKey: 'datasource.field.webdavUsername', placeholder: 'alice' },
+      { key: 'password', labelKey: 'datasource.field.webdavPassword', placeholder: '', secret: true },
+    ],
+  },
 ])
 
 
@@ -2070,6 +2083,13 @@ const drawerConfirmText = computed(() => {
         <t-input v-model="form.config.settings.exclude_extensions" placeholder=".html" />
       </div>
       <p class="form-desc">{{ t('datasource.nextcloud.extensionsHint') }}</p>
+    </section>
+
+    <section v-if="step === 1 && form.type === 'webdav'" class="setting-drawer__section">
+      <div class="form-item">
+        <label class="form-label">{{ t('datasource.field.webdavRootPath') }}</label>
+        <t-input v-model="form.config.settings.root_path" placeholder="/Vault" />
+      </div>
     </section>
 
     <!-- Step 2: Select resources -->

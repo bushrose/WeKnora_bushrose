@@ -21,6 +21,8 @@ node_modules/
 /dist/
 /build/
 *.log
+uniapp/dist/
+uniapp/*.keystore
 
 # 临时文件
 tmp/

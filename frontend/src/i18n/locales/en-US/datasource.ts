@@ -487,7 +487,8 @@ export default {
       ima: 'Tencent IMA',
       gitlab: 'GitLab',
       nextcloud: 'Nextcloud',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      webdav: 'Obsidian (WebDAV)'
     },
     connectorDesc: {
       feishu: 'Sync documents, spreadsheets and files from Feishu Wiki',
@@ -502,7 +503,8 @@ export default {
       ima: 'Sync documents, notes and files from Tencent IMA knowledge bases (AI sessions and video parses are not supported)',
       gitlab: 'Sync files from GitLab projects',
       nextcloud: 'Sync folders and files from Nextcloud over WebDAV',
-      seafile: 'Sync folders and files from Seafile libraries'
+      seafile: 'Sync folders and files from Seafile libraries',
+      webdav: 'Sync Markdown files and attachments from an Obsidian Vault exposed over WebDAV'
     },
     drive: {
       folderTokenLabel: 'Drive folder token',
@@ -539,6 +541,10 @@ export default {
       imaApiKey: 'IMA APIKey',
       baseUrl: 'Base URL (optional)',
       baseUrlHint: 'Leave empty to use the default public cloud address. For private/enterprise deployments or when accessing via reverse proxy, enter your custom address (e.g. https://api-proxy.example.com).',
+      webdavBaseUrl: 'WebDAV URL',
+      webdavUsername: 'Username',
+      webdavPassword: 'Password',
+      webdavRootPath: 'Root path (optional)',
       feedUrls: 'Feed URLs',
       feedUrlsHint: 'One RSS / Atom feed URL per line; multiple feeds are supported.',
       authHeaders: 'Custom headers (optional)',

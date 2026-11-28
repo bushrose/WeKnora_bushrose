@@ -370,6 +370,14 @@ var ConnectorMetadataRegistry = map[string]ConnectorMetadata{
 		AuthType:     "password",
 		Capabilities: []string{"incremental", "hierarchical", "deletion_sync"},
 	},
+	types.ConnectorTypeWebDAV: {
+		Type:         types.ConnectorTypeWebDAV,
+		Name:         "Obsidian (WebDAV)",
+		Description:  "Sync Markdown files and attachments from an Obsidian Vault exposed over WebDAV",
+		Priority:     15,
+		AuthType:     "password",
+		Capabilities: []string{"incremental", "hierarchical", "deletion_sync"},
+	},
 }
 
 // ListAvailableConnectors returns all available connector metadata

@@ -44,6 +44,7 @@ const (
 	ConnectorTypeIMA         = "ima"
 	ConnectorTypeSeafile     = "seafile"
 	ConnectorTypeNextcloud   = "nextcloud"
+	ConnectorTypeWebDAV      = "webdav"
 
 	// Sync modes
 	SyncModeIncremental = "incremental"

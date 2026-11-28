@@ -808,6 +808,10 @@ export default {
       imaApiKey: 'IMA APIKey',
       baseUrl: 'Base URL（可选）',
       baseUrlHint: '留空将使用默认公有云地址；如果是私有部署/企业内网部署，或需要通过反向代理访问，请填写自定义地址（例如 https://api-proxy.example.com）',
+      webdavBaseUrl: 'WebDAV 地址',
+      webdavUsername: '用户名',
+      webdavPassword: '密码',
+      webdavRootPath: '根路径（可选）',
       feedUrls: '订阅源地址',
       feedUrlsHint: '每行一个 RSS / Atom 订阅源地址，支持同时填写多个',
       authHeaders: '自定义请求头（可选）',
@@ -829,7 +833,8 @@ export default {
       rss: '同步 RSS / Atom 订阅源中的文章',
       gitlab: '同步 GitLab 项目中的文件',
       nextcloud: '通过 WebDAV 同步 Nextcloud 中的目录与文件',
-      seafile: '同步 Seafile 资料库中的目录与文件'
+      seafile: '同步 Seafile 资料库中的目录与文件',
+      webdav: '通过 WebDAV 同步 Obsidian Vault 中的 Markdown 与附件'
     },
     connector: {
       feishu: '飞书',
@@ -844,7 +849,8 @@ export default {
       rss: 'RSS / Atom 订阅',
       gitlab: 'GitLab',
       nextcloud: 'Nextcloud',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      webdav: 'Obsidian（WebDAV）'
     },
     logDetail: {
       startTime: '开始时间',

@@ -1,0 +1,39 @@
+{
+    "name" : "WeKnora",
+    "appid" : "__UNI__BDA9397",
+    "description" : "WeKnora mobile knowledge assistant.",
+    "versionName" : "0.1.0",
+    "versionCode" : "100",
+    "transformPx" : false,
+    "app-plus" : {
+        "compatible" : {
+            "ignoreVersion" : true
+        },
+        "titleNView" : false,
+        "distribute" : {
+            "android" : {
+                "packagename" : "cn.bushrose.weknora",
+                "minSdkVersion" : "21",
+                "targetSdkVersion" : "35",
+                "enableOAID" : false,
+                "permissionExternalStorage" : {
+                    "request" : "none"
+                },
+                "permissionPhoneState" : {
+                    "request" : "none"
+                },
+                "permissions" : [
+                    "<uses-permission android:name=\"android.permission.INTERNET\"/>",
+                    "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>"
+                ]
+            },
+            "ios" : {
+                "bundleidentifier" : "cn.bushrose.weknora",
+                "dSYMs" : false
+            }
+        }
+    },
+    "h5" : {
+        "title" : "WeKnora"
+    }
+}
